@@ -155,6 +155,7 @@ The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.22`. T
 | `%USERPROFILE%\ssh.ps1` | The script |
 | `%USERPROFILE%\ssh-config-menu` | Your key list and menu entries ([format](#ssh-config-menu)) |
 | `%USERPROFILE%\ssh-config-menu.bak.1` … `.bak.10` | The last 10 versions of `ssh-config-menu`, newest first, made before each change from the menu ([Backups and REVERT](#backups-and-revert)) |
+| `%USERPROFILE%\ssh-config-menu.mldsa-noticed` | Created once, the first time the menu finds ML-DSA key support, so the notice isn't repeated ([When ML-DSA arrives](#when-ml-dsa-arrives)) |
 | `%USERPROFILE%\ssh-config-menu.scp` | The last copy (`c`) and push (`p`) paths used for each host ([Copying files](#copying-files-from-a-host-scp)) |
 | `%USERPROFILE%\.ssh\` | Your keys (or the folder set on the `.ssh = ` line) |
 | `%USERPROFILE%\.ssh\deleted\<date_time>\` | Keys deleted from the key window, moved rather than erased |
@@ -300,8 +301,15 @@ Changes made in Notepad (the "Configure SSH Menu" option) aren't backed up.
 ### Managing SSH keys: `ka` and `kl`
 
 **`ka`: add a key pair.** Asks for:
-- **Type:** `[1] ECDSA P-384 (CNSA 1.0)` (the default: P-384 is the curve the NSA's CNSA 1.0 suite specifies; see [Why ECDSA P-384](#why-ecdsa-p-384-cnsa-10)), `[2] ed25519`, `[3] ecdsa` or `[4] rsa`
-- **Length:** fixed at 384 for ECDSA P-384 and 256 for ed25519; for `[3] ecdsa` choose 256 / 384 / 521 (default 256); for rsa 2048 / 3072 / 4096 (default 4096)
+- **Type:** `[1] ECDSA P-384 (CNSA 1.0)` (the default: P-384 is the curve the NSA's CNSA 1.0 suite specifies; see [Why ECDSA P-384](#why-ecdsa-p-384-cnsa-10)), `[2] ed25519`, `[3] ecdsa`, `[4] rsa`, or `other` to type an `ssh-keygen -t` value yourself:
+  ```
+    Types:  [1] ECDSA P-384 (CNSA 1.0)   [2] ed25519   [3] ecdsa   [4] rsa
+            [5] other
+            (your OpenSSH has no ML-DSA / CNSA 2.0 key types yet)
+    Type     [1]:
+  ```
+  Post-quantum **ML-DSA** keys (CNSA 2.0) are added to this list automatically once your OpenSSH supports them; see [When ML-DSA arrives](#when-ml-dsa-arrives).
+- **Length:** fixed at 384 for ECDSA P-384 and 256 for ed25519; for `[3] ecdsa` choose 256 / 384 / 521 (default 256); for rsa 2048 / 3072 / 4096 (default 4096); ML-DSA types set their own size; for `other` you can type a length or press Enter for none
 - **Name:** default `id_<type>_<date>`, with the length for ecdsa, e.g. `id_ecdsa384_2026-12-06` or `id_ed25519_2026-12-06`. It must contain `id_` so the menu treats it as a key, and it can't already exist.
 - **Comment:** default `<username>@<computer> <date>`
 
@@ -340,7 +348,21 @@ You can also open the key window directly with `.\ssh.ps1 keys`.
 
 The overall goal is for the transition to be complete by 2035.
 
-**What this means for SSH.** OpenSSH doesn't yet support ML-DSA keys, so there's no CNSA 2.0 key to create. Recent versions already use a hybrid post-quantum key exchange by default, but not the ML-KEM-1024 level that CNSA 2.0 requires. Until that changes, P-384 is the NSA-approved choice for SSH keys. When OpenSSH adds ML-DSA-87 and ML-KEM-1024, the "prefer 2.0" stage applies and it'll be time to switch. The next section shows how to find out when that happens.
+**What this means for SSH.** OpenSSH doesn't yet support ML-DSA keys, so there's no CNSA 2.0 key to create. Recent versions already use a hybrid post-quantum key exchange by default, but not the ML-KEM-1024 level that CNSA 2.0 requires. Until that changes, P-384 is the NSA-approved choice for SSH keys. When OpenSSH adds ML-DSA-87 and ML-KEM-1024, the "prefer 2.0" stage applies and it'll be time to switch.
+
+#### When ML-DSA arrives
+
+The menu checks for it for you. `ka` (and the menu at start-up) runs `ssh -Q key`, which lists the key types your installed OpenSSH supports. As soon as a Windows Update brings an ML-DSA key type, it shows up there and:
+
+- **once**, the menu shows a status line such as `🆕 Your OpenSSH (OpenSSH_for_Windows_…) now supports ML-DSA (post-quantum, CNSA 2.0) keys: ka offers them.` (a marker file, `ssh-config-menu.mldsa-noticed`, stops it repeating);
+- **`ka`** lists each ML-DSA type as an extra option, e.g. `[5] ssh-mldsa87… (ML-DSA, CNSA 2.0)`, before `other`.
+
+No change to `ssh.ps1` is needed. Two caveats, as nothing ships ML-DSA SSH keys yet:
+
+- OpenSSH hasn't fixed the type name, so the menu matches anything containing `mldsa` / `ml-dsa` and passes `ssh-keygen -t` its best guess at the short name (the listed name without `ssh-` or `@…`). If `ssh-keygen` rejects that, its error is shown; use `other` and type the `-t` value from OpenSSH's release notes.
+- Your **servers** need ML-DSA support too before such a key can sign in. `i` installs it anyway and its sign-in test tells you whether that server is ready.
+
+The next section shows how to follow OpenSSH for Windows releases yourself.
 
 **Outside the US.** CNSA is only binding on US national security systems. In the UK, the National Cyber Security Centre (NCSC) is the reference, and its post-quantum migration target is also 2035.
 
