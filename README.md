@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.25
+📡 windows-ssh Quick Connect Menu v0.26
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -94,6 +94,7 @@ The result disappears at the next redraw.
 
 ```
 🔑 SSH keys in C:\Users\you\.ssh
+   Post-quantum key exchange: available (sntrup761x25519-sha512@openssh.com)
 [0] 2013_id_rsa  RSA 2048  old-laptop 2013
       in key list
 [1] aws.pem  ?
@@ -148,7 +149,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.25`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.26`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -157,7 +158,7 @@ The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.25`. T
 | `%USERPROFILE%\ssh.ps1` | The script |
 | `%USERPROFILE%\ssh-config-menu` | Your key list and menu entries ([format](#ssh-config-menu)) |
 | `%USERPROFILE%\ssh-config-menu.bak.1` … `.bak.10` | The last 10 versions of `ssh-config-menu`, newest first, made before each change from the menu ([Backups and REVERT](#backups-and-revert)) |
-| `%USERPROFILE%\ssh-config-menu.mldsa-noticed` | Created once, the first time the menu finds ML-DSA key support, so the notice isn't repeated ([When ML-DSA arrives](#when-ml-dsa-arrives)) |
+| `%USERPROFILE%\ssh-config-menu.mldsa-noticed` | Created once, the first time the menu finds post-quantum key types, so the notice isn't repeated ([When ML-DSA arrives](#when-ml-dsa-arrives)) |
 | `%USERPROFILE%\ssh-config-menu.scp` | The last copy (`c`) and push (`p`) paths used for each host ([Copying files](#copying-files-from-a-host-scp)) |
 | `%USERPROFILE%\.ssh\` | Your keys (or the folder set on the `.ssh = ` line) |
 | `%USERPROFILE%\.ssh\deleted\<date_time>\` | Keys deleted from the key window, moved rather than erased |
@@ -315,7 +316,7 @@ Changes made in Notepad (the "Configure SSH Menu" option) aren't backed up.
       [7] ssh-dss: Deprecated: insecure, refused by current servers
       [8] ssh-rsa: RSA: widely supported; use 3072 or 4096 bits
       [9] other: type an ssh-keygen -t value yourself
-      (your OpenSSH has no ML-DSA / CNSA 2.0 key types yet)
+      (your OpenSSH has no post-quantum key types yet)
     Type     [4]:
   ```
   You can type the number, the full name, or `ed25519`, `rsa` or `p-384`.
@@ -324,7 +325,7 @@ Changes made in Notepad (the "Configure SSH Menu" option) aren't backed up.
   - **`ssh-rsa`** keys are fine. What OpenSSH deprecated is the old SHA-1 *signature* method of the same name, and RSA keys are signed with SHA-2 automatically.
   - Post-quantum **ML-DSA** types (CNSA 2.0) appear in this list automatically once your OpenSSH supports them; see [When ML-DSA arrives](#when-ml-dsa-arrives).
 - **Length:** set by the type (ed25519 256, P-256/P-384/P-521 by their curve, DSA 1024, ML-DSA its own size). Only `ssh-rsa` asks: 2048 / 3072 / 4096, default 4096. For `other`, type a length or press Enter for none.
-- **Name:** default `id_<type>_<date>`, e.g. `id_ecdsa384_2026-12-06`, `id_ed25519_2026-12-06` or `id_rsa4096_2026-12-06`. It must contain `id_` so the menu treats it as a key, and it can't already exist.
+- **Name:** default `id_<type>_<date>`, e.g. `id_ecdsa384_2026-12-06`, `id_ed25519_2026-12-06` or `id_rsa4096_2026-12-06`. It must contain `id_` so the menu treats it as a key, and it can't already exist. If that name is already taken (e.g. a second key the same day), the next free one is suggested instead: `id_ecdsa384_2026-12-06_b`, then `_c`, …
 - **Comment:** default `<username>@<computer> <date>`
 - **Rounds:** default `100`. This is `ssh-keygen -a`: how many rounds of key derivation protect the passphrase in the key file. It works for every key type (it's about the file, not the algorithm), and `ssh-keygen`'s own default is 16. More rounds make a stolen key file much slower to brute-force, and make each unlock slower. Type any whole number from 1 to 10000; above 500 you get a warning that unlocking may take several seconds. It has no effect on a key without a passphrase.
 
@@ -367,20 +368,32 @@ The overall goal is for the transition to be complete by 2035.
 
 #### When ML-DSA arrives
 
-The menu checks for it for you. `ka` (and the menu at start-up) runs `ssh -Q key-plain` (or `ssh -Q key` on older builds), which lists the key types your installed OpenSSH supports. Certificate variants (`…-cert-v01@openssh.com`) are ignored, since they can't be generated. As soon as a Windows Update brings an ML-DSA key type, it shows up there and:
+The menu checks for it for you. `ka` (and the menu at start-up) runs `ssh -Q key-plain` (or `ssh -Q key` on older builds), which lists the key types your installed OpenSSH supports. Certificate variants (`…-cert-v01@openssh.com`) are ignored, since they can't be generated.
 
-- **once**, the menu shows a status line such as `🆕 Your OpenSSH (OpenSSH_for_Windows_…) now supports ML-DSA (post-quantum, CNSA 2.0) keys: ka offers them.` (a marker file, `ssh-config-menu.mldsa-noticed`, stops it repeating);
-- **`ka`** lists each ML-DSA type as an extra option before `other`, and the "no ML-DSA yet" note disappears. Each gets a label from its name, for example:
-  ```
-      [10] ssh-mldsa87@openssh.com: Post-quantum ML-DSA-87 (CNSA 2.0)
-      [11] mldsa44-ed25519: Post-quantum hybrid: ML-DSA-44 + ed25519 (not CNSA 2.0)
-  ```
-  A **hybrid** combines ML-DSA with a classical algorithm, so the key stays safe if either one is broken. Only plain ML-DSA-87 meets CNSA 2.0. Picking `[11]` runs `ssh-keygen -t mldsa44-ed25519 -a 100 -f … -C "…"` (with your chosen rounds).
+**Which types are new:** `ka` has a table of today's classical types (the eight listed above). Any type **not** in that table arrived after them, so after `ecdsa-sha2-nistp384`. That's how the menu knows a type is new; the order of `ssh -Q`'s list doesn't say, since `ssh-rsa`, the oldest, is listed last. Each new type gets its own option before `other`, labelled from its name:
 
-No change to `ssh.ps1` is needed. Two caveats, as nothing ships ML-DSA SSH keys yet:
+| Name contains | Example | Label |
+|---|---|---|
+| `mldsa` + `87` only | `ssh-mldsa87@openssh.com` | Recommended post 2026 (CNSA 2.0) |
+| a post-quantum **and** a classical part | `mldsa44-ed25519`, `ssh-ecdsa-nistp384-mldsa65` | Post-quantum hybrid: ML-DSA-44 + ed25519 (newer than P-384) |
+| another post-quantum family | `ssh-mldsa65@…`, `ssh-falcon512`, `ssh-sphincs…` | Post-quantum ML-DSA-65 / Falcon/FN-DSA-512 / SLH-DSA (newer than P-384) |
+| `xmss` | `ssh-xmss@openssh.com` | Post-quantum XMSS: stateful, see the warning (asks you to confirm) |
+| nothing recognisable | | New key type in your OpenSSH (newer than P-384) |
 
-- OpenSSH hasn't fixed the type name, so the menu matches anything containing `mldsa` / `ml-dsa` and passes its **full name** to `ssh-keygen -t`, with no `-b`, as for ed25519. `ssh-keygen` matches `-t` against the full names as well as the short ones (you can check this on your PC by creating a test key with `ssh-keygen -t ssh-ed25519`), and post-quantum signature keys come in fixed sizes. If `ssh-keygen` rejects it anyway, the menu pauses so you can read its error; then use `other` and type the `-t` value from OpenSSH's release notes.
-- Your **servers** need ML-DSA support too before such a key can sign in. `i` installs it anyway and its sign-in test tells you whether that server is ready.
+- **Post-quantum families recognised:** ML-DSA, SLH-DSA/SPHINCS+, Falcon/FN-DSA and XMSS.
+- **Classical parts that make a name a hybrid:** ed25519, ed448, ecdsa/nistp…, rsa.
+- **Hybrids** combine a post-quantum algorithm with a classical one, so the key stays safe if either is broken. OpenSSH added post-quantum *key exchange* this way first, so its first post-quantum keys may well be hybrids. Only plain ML-DSA-87 meets CNSA 2.0.
+- **XMSS** is "stateful": the key file changes with every signature, so restoring a backup or using a copy on two PCs can expose the key.
+- The labels are worked out from the name, because no naming standard is fixed yet. They only affect the description, never how the key is created.
+
+For example, picking `mldsa44-ed25519` runs `ssh-keygen -t mldsa44-ed25519 -a 100 -f … -C "…"` (with your chosen rounds). The first time any post-quantum type appears, the menu shows once: `🆕 Your OpenSSH (OpenSSH_for_Windows_…) now has post-quantum key types (…): ka offers them.` A marker file, `ssh-config-menu.mldsa-noticed`, stops it repeating.
+
+**Post-quantum key exchange** is separate, and may already protect you. The key window shows `Post-quantum key exchange: available (…)` when your OpenSSH offers a hybrid like `mlkem768x25519-sha256` or `sntrup761x25519-sha512@openssh.com` (from `ssh -Q kex`). That protects the *session* against "record now, decrypt later" attacks whatever key type you use, provided the server supports it too. `ssh -v user@host` shows what a connection actually used, on its `kex: algorithm:` line.
+
+No change to `ssh.ps1` is needed when new types arrive. Two caveats, as nothing ships post-quantum SSH keys in Windows yet:
+
+- New types are passed to `ssh-keygen -t` by their **full name**, with no `-b`, as for ed25519. `ssh-keygen` matches `-t` against the full names as well as the short ones (you can check this on your PC by creating a test key with `ssh-keygen -t ssh-ed25519`), and post-quantum signature keys come in fixed sizes. If `ssh-keygen` rejects it anyway, the menu pauses so you can read its error; then use `other` and type the `-t` value from OpenSSH's release notes.
+- Your **servers** need the same support before such a key can sign in, so "Recommended post 2026" only applies once they have it. `i` installs the key anyway, and its sign-in test tells you whether that server is ready.
 
 The next section shows how to follow OpenSSH for Windows releases yourself.
 
@@ -703,7 +716,7 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.25`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.26`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 

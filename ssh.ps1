@@ -6,7 +6,7 @@
 
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
-$Version = "0.25"
+$Version = "0.26"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -388,21 +388,61 @@ function Get-PlainKeyTypes {
     return @($types | Where-Object { $_ -and $_ -notmatch '(?i)-cert-' })
 }
 
-function Get-MLDSAKeyTypes {
-    # Matched loosely (mldsa / ml-dsa) because OpenSSH hasn't fixed the name yet.
-    return @(Get-PlainKeyTypes | Where-Object { $_ -match '(?i)ml-?dsa' })
+# Post-quantum signature families, matched loosely by name because naming
+# isn't settled yet: ML-DSA, SLH-DSA (SPHINCS+), Falcon (FN-DSA), XMSS.
+$PQKeyPattern = '(?i)(ml-?dsa|slh-?dsa|sphincs|falcon|fn-?dsa|xmss)'
+
+function Get-PQKeyTypes {
+    return @(Get-PlainKeyTypes | Where-Object { $_ -match $PQKeyPattern })
 }
 
-# Show a one-off status the first time ML-DSA support is found; a marker
-# file stops it repeating.
+# Label for a key type that isn't one of today's classical types (those are
+# in ka's table). Not being in that table is what tells us it's newer than
+# ecdsa-sha2-nistp384: ssh -Q's order isn't the order types were added.
+# A name with both a post-quantum part and a classical part is a hybrid
+# (e.g. mldsa44-ed25519): safe if either algorithm holds.
+function Get-NewKeyTypeLabel {
+    param($name)
+    $pq = ""
+    $level = ""
+    if ($name -match '(?i)ml-?dsa-?(\d+)?') { $pq = "ML-DSA"; $level = $Matches[1] }
+    elseif ($name -match '(?i)(slh-?dsa|sphincs)') { $pq = "SLH-DSA" }
+    elseif ($name -match '(?i)(falcon|fn-?dsa)-?(\d+)?') { $pq = "Falcon/FN-DSA"; $level = $Matches[2] }
+    elseif ($name -match '(?i)xmss') { $pq = "XMSS" }
+    if (-not $pq) {
+        return @{ Note = "New key type in your OpenSSH (newer than P-384)"; Warn = $false; WarnText = "" }
+    }
+    $alg = if ($level) { "$pq-$level" } else { $pq }
+    if ($name -match '(?i)(ed25519|ed448|ecdsa|nistp\d+|rsa)') {
+        return @{ Note = "Post-quantum hybrid: $alg + $($Matches[1]) (newer than P-384)"; Warn = $false; WarnText = "" }
+    }
+    if ($pq -eq "XMSS") {
+        return @{ Note = "Post-quantum XMSS: stateful, see the warning"; Warn = $true
+                  WarnText = "XMSS keys are stateful: every signature changes the key file, so restoring a backup or using a copy on two PCs can expose the key." }
+    }
+    if ($alg -eq "ML-DSA-87") {
+        return @{ Note = "Recommended post 2026 (CNSA 2.0)"; Warn = $false; WarnText = "" }
+    }
+    return @{ Note = "Post-quantum $alg (newer than P-384)"; Warn = $false; WarnText = "" }
+}
+
+# Post-quantum hybrid key exchange (protects the session itself, whatever
+# the key type), e.g. mlkem768x25519-sha256, sntrup761x25519-sha512.
+function Get-PQKexAlgorithms {
+    try { $kex = @(& ssh -Q kex 2>$null) } catch { return @() }
+    return @($kex | Where-Object { $_ -match '(?i)(mlkem|sntrup|kyber)' })
+}
+
+# Show a one-off status the first time post-quantum key types are found; a
+# marker file stops it repeating.
 $MLDSANoticeFile = "$ConfigFile.mldsa-noticed"
 function Show-MLDSANoticeOnce {
     try {
         if (Test-Path -LiteralPath $MLDSANoticeFile) { return }
-        $found = @(Get-MLDSAKeyTypes)
+        $found = @(Get-PQKeyTypes)
         if ($found.Count -eq 0) { return }
         $ver = "$(@(& ssh -V 2>&1) | Select-Object -First 1)"
-        Set-Status "🆕 Your OpenSSH ($ver) now supports ML-DSA (post-quantum, CNSA 2.0) keys: ka offers them." Green
+        Set-Status "🆕 Your OpenSSH ($ver) now has post-quantum key types ($($found -join ', ')): ka offers them." Green
         Set-Content -LiteralPath $MLDSANoticeFile -Value "$(Get-Today) $($found -join ' ')"
     } catch { }
 }
@@ -508,25 +548,12 @@ function New-KeyPair {
     foreach ($t in $types) {
         $k = $known[$t]
         if ($k) {
-            $opts += @{ Name = $t; T = $k.T; B = $k.B; Len = $k.Len; File = $k.File; Note = $k.Note; Warn = [bool]$k.Warn }
+            $opts += @{ Name = $t; T = $k.T; B = $k.B; Len = $k.Len; File = $k.File; Note = $k.Note; Warn = [bool]$k.Warn
+                        WarnText = "$t keys are insecure and refused by current OpenSSH servers." }
         } else {
-            if ($t -match '(?i)ml-?dsa-?(\d+)?') {
-                # e.g. ssh-mldsa87@openssh.com, or a hybrid such as mldsa44-ed25519
-                # (ML-DSA plus a classical algorithm: safe if either holds).
-                # Only plain ML-DSA-87 is CNSA 2.0.
-                $level = if ($Matches[1]) { "ML-DSA-$($Matches[1])" } else { "ML-DSA" }
-                if ($t -match '(?i)(ed25519|ed448|ecdsa|nistp\d+|rsa)') {
-                    $note = "Post-quantum hybrid: $level + $($Matches[1]) (not CNSA 2.0)"
-                } elseif ($level -eq "ML-DSA-87") {
-                    $note = "Post-quantum ML-DSA-87 (CNSA 2.0)"
-                } else {
-                    $note = "Post-quantum $level"
-                }
-            } else {
-                $note = "New key type in your OpenSSH"
-            }
+            $label = Get-NewKeyTypeLabel $t
             $file = (($t -replace '^(?i)ssh-', '') -replace '@.*$', '') -replace '[^A-Za-z0-9._-]', ''
-            $opts += @{ Name = $t; T = $t; B = ""; Len = "set by the type"; File = $file; Note = $note; Warn = $false }
+            $opts += @{ Name = $t; T = $t; B = ""; Len = "set by the type"; File = $file; Note = $label.Note; Warn = $label.Warn; WarnText = $label.WarnText }
         }
     }
     $opts += @{ Name = "other"; T = ""; B = ""; Len = ""; File = ""; Note = "type an ssh-keygen -t value yourself"; Warn = $false }
@@ -542,8 +569,8 @@ function New-KeyPair {
         if ($opts[$i].Note) { $line += ": $($opts[$i].Note)" }
         if ($opts[$i].Warn) { Write-Host $line -ForegroundColor DarkGray } else { Write-Host $line }
     }
-    if (@($types | Where-Object { $_ -match '(?i)ml-?dsa' }).Count -eq 0) {
-        Write-Host "    (your OpenSSH has no ML-DSA / CNSA 2.0 key types yet)" -ForegroundColor DarkGray
+    if (@($types | Where-Object { $_ -match $PQKeyPattern }).Count -eq 0) {
+        Write-Host "    (your OpenSSH has no post-quantum key types yet)" -ForegroundColor DarkGray
     }
 
     while ($true) {
@@ -564,7 +591,7 @@ function New-KeyPair {
             Write-Host "    ❌ Enter 1 to $($opts.Count)." -ForegroundColor Red
             continue
         }
-        if ($pick.Warn -and -not (Confirm-YesNo "$($pick.Name) keys are insecure and refused by current OpenSSH servers. Create one anyway? (y/N)")) {
+        if ($pick.Warn -and -not (Confirm-YesNo "$($pick.WarnText) Create one anyway? (y/N)")) {
             continue
         }
         $opt = $pick
@@ -606,6 +633,13 @@ function New-KeyPair {
     $today = Get-Today
     # e.g. id_ecdsa384_2026-12-06, id_ed25519_2026-12-06, id_rsa4096_2026-12-06
     $defaultName = "id_$($fileTag)_$today"
+    # If that name is taken (e.g. a second key the same day), suggest the next
+    # free one: ..._b, ..._c, ...
+    $base = $defaultName
+    foreach ($letter in "bcdefghijklmnopqrstuvwxyz".ToCharArray()) {
+        if (-not (Test-Path -LiteralPath "$sshDir\$defaultName") -and -not (Test-Path -LiteralPath "$sshDir\$defaultName.pub")) { break }
+        $defaultName = "$($base)_$letter"
+    }
     while ($true) {
         $name = (Read-Host "  Name     [$defaultName]").Trim()
         if ($name -eq "") { $name = $defaultName }
@@ -925,6 +959,12 @@ function Show-KeyManager {
         $keys = @(Get-KeyFiles)
 
         Write-Host "`n🔑 SSH keys in $sshDir" -ForegroundColor Cyan
+        $pqKex = @(Get-PQKexAlgorithms)
+        if ($pqKex.Count -gt 0) {
+            Write-Host "   Post-quantum key exchange: available ($($pqKex -join ', '))" -ForegroundColor DarkGray
+        } else {
+            Write-Host "   Post-quantum key exchange: not in your OpenSSH" -ForegroundColor DarkGray
+        }
         if ($keys.Count -eq 0) { Write-Host "  (no keys found; ka creates one)" -ForegroundColor Yellow }
         for ($i = 0; $i -lt $keys.Count; $i++) {
             $k = $keys[$i]
