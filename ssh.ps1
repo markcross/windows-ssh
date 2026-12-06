@@ -6,7 +6,7 @@
 
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
-$Version = "0.29"
+$Version = "0.30"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -1519,7 +1519,124 @@ function Send-ToHost {
     Set-Status "📤 Sent $what to $($target):$dest`nRunning: $cmdText" Cyan
 }
 
+# --- Self-update: only for the standard install, %USERPROFILE%\ssh.ps1 ---
+# Checked at start-up at most once a day (5 second timeout), or straight away
+# with "update". A copy run from anywhere else is never checked or replaced.
+$UpdateUrl = "https://raw.githubusercontent.com/markcross/windows-ssh/main/ssh.ps1"
+$ReadmeUrl = "https://raw.githubusercontent.com/markcross/windows-ssh/main/README.md"
+$UpdateCheckFile = "$ConfigFile.update-check"
+$StandardScriptPath = "$env:USERPROFILE\ssh.ps1"
+
+function Test-StandardInstall {
+    return ($PSCommandPath -and $PSCommandPath -eq $StandardScriptPath)
+}
+
+# "0.29" -> 29, "1.2" -> 10002, for comparing.
+function ConvertTo-VersionNumber {
+    param($v)
+    if ("$v" -match '^(\d+)\.(\d+)$') { return ([int]$Matches[1] * 10000 + [int]$Matches[2]) }
+    return -1
+}
+
+# Downloads the current ssh.ps1 from GitHub to a temporary file and checks it.
+# Returns @{ Newer; File } if it's a newer version, @{ Latest } if not, or
+# @{ Error } if it couldn't be fetched or doesn't look like this script.
+function Get-NewerScript {
+    param($TimeoutSec)
+    $tmp = "$StandardScriptPath.download"
+    try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec $TimeoutSec -Uri $UpdateUrl -OutFile $tmp -ErrorAction Stop
+    } catch {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        return @{ Error = $_.Exception.Message }
+    }
+    $text = Get-Content -LiteralPath $tmp -Raw
+    $remote = ""
+    if ($text -match '(?m)^\$Version = "(\d+\.\d+)"') { $remote = $Matches[1] }
+    if (-not $remote -or $text -notmatch 'windows-ssh Quick Connect Menu' -or $text.Length -lt 20000) {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        return @{ Error = "the downloaded file doesn't look like ssh.ps1" }
+    }
+    if ((ConvertTo-VersionNumber $remote) -le (ConvertTo-VersionNumber $Version)) {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        return @{ Latest = $remote }
+    }
+    return @{ Newer = $remote; File = $tmp }
+}
+
+# Offers a newer version if there is one. Returns $true if ssh.ps1 was
+# replaced, so the caller can end and the user starts the new version.
+function Invoke-UpdateCheck {
+    param([switch]$Manual)
+    if (-not (Test-StandardInstall)) {
+        if ($Manual) { Set-Status "Updates are only offered for the standard install, $StandardScriptPath. This copy is $PSCommandPath." DarkGray }
+        return $false
+    }
+    if (-not $Manual) {
+        # Once a day. Recorded before checking, so a slow or blocked network
+        # costs at most one short wait per day.
+        $today = Get-Today
+        $last = ""
+        if (Test-Path -LiteralPath $UpdateCheckFile) { $last = "$(Get-Content -LiteralPath $UpdateCheckFile -TotalCount 1)".Trim() }
+        if ($last -eq $today) { return $false }
+        Set-Content -LiteralPath $UpdateCheckFile -Value $today
+    }
+
+    $timeout = 5
+    if ($Manual) {
+        $timeout = 20
+        Write-Host "`n🔄 Checking GitHub for a newer version..." -ForegroundColor Cyan
+    }
+    $found = Get-NewerScript $timeout
+    if ($found.Error) {
+        if ($Manual) { Set-Status "❌ Couldn't check for updates: $($found.Error)" Red }
+        return $false
+    }
+    if (-not $found.Newer) {
+        if ($Manual) { Set-Status "✅ You have the latest version (v$Version)." Green }
+        return $false
+    }
+
+    Write-Host "`n🆕 windows-ssh v$($found.Newer) is available (you have v$Version)." -ForegroundColor Green
+    Write-Host "   What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged" -ForegroundColor DarkGray
+    Write-Host "   Your ssh-config-menu, backups and scp history aren't touched." -ForegroundColor DarkGray
+    if (-not (Confirm-YesNo "Update now? (y/N)")) {
+        Remove-Item -LiteralPath $found.File -Force -ErrorAction SilentlyContinue
+        Set-Status "Update to v$($found.Newer) skipped. Type update to get it later." DarkGray
+        return $false
+    }
+    try {
+        Copy-Item -LiteralPath $StandardScriptPath -Destination "$StandardScriptPath.previous" -Force -ErrorAction Stop
+        Move-Item -LiteralPath $found.File -Destination $StandardScriptPath -Force -ErrorAction Stop
+        Unblock-File -LiteralPath $StandardScriptPath -ErrorAction SilentlyContinue
+    } catch {
+        Remove-Item -LiteralPath $found.File -Force -ErrorAction SilentlyContinue
+        Set-Status "❌ Update failed: $($_.Exception.Message). Your current version is unchanged." Red
+        return $false
+    }
+    Write-Host "`n✅ Updated to v$($found.Newer). The previous version is saved as ssh.ps1.previous." -ForegroundColor Green
+    Show-LatestReadme
+    Write-Host "`n   Start the menu again to use it:  .\ssh.ps1"
+    return $true
+}
+
+# After an update: fetch the README to the temp folder and page through it
+# with more (Space = next page, Q = quit). Read as UTF-8, which it is.
+function Show-LatestReadme {
+    $readme = "$env:TEMP\windows-ssh-README.md"
+    try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri $ReadmeUrl -OutFile $readme -ErrorAction Stop
+    } catch {
+        Write-Host "   (Couldn't download the README: $($_.Exception.Message))" -ForegroundColor Yellow
+        return
+    }
+    Write-Host "`n📖 The latest README follows (saved as $readme)." -ForegroundColor Cyan
+    Read-Host "   Space = next page, Q = quit. Press Enter to start" | Out-Null
+    Get-Content -LiteralPath $readme -Encoding UTF8 | more
+}
+
 # --- Main menu loop ---
+if (Invoke-UpdateCheck) { return }   # updated: the user starts the new version
 Show-MLDSANoticeOnce
 do {
     Clear-Host
@@ -1564,7 +1681,7 @@ do {
     Write-Host "`nAfter a number:  e edit   + insert above   - insert below   d delete" -ForegroundColor DarkGray
     Write-Host "                  < up   > down   , top   . bottom" -ForegroundColor DarkGray
     Write-Host "                  c copy from host   p push to host   i install a key on this host" -ForegroundColor DarkGray
-    Write-Host "On its own:       x exit   REVERT undo last change   ka add key   kl list keys   kw key watch" -ForegroundColor DarkGray
+    Write-Host "On its own:       x exit   REVERT undo last change   ka add key   kl list keys   kw key watch   update" -ForegroundColor DarkGray
     if ($StatusText) {
         Write-Host "`n$StatusText" -ForegroundColor $StatusColor
         Set-Status ""
@@ -1576,6 +1693,10 @@ do {
         $isValid = $false
         if ($choiceRaw -match '^x$') {
             $action = "exit"
+            $isValid = $true
+        }
+        elseif ($choiceRaw -match '^update$') {
+            $action = "update"
             $isValid = $true
         }
         elseif ($choiceRaw -match '^(ka|kl|kw)$') {
@@ -1610,6 +1731,11 @@ do {
     if ($action -eq "exit") {
         Write-Host "`n👋 Exiting."
         break
+    }
+
+    if ($action -eq "update") {
+        if (Invoke-UpdateCheck -Manual) { break }   # updated: start the new version
+        continue
     }
 
     if ($action -eq "kl") {
