@@ -6,7 +6,7 @@
 
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
-$Version = "0.21"
+$Version = "0.22"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -434,7 +434,7 @@ function New-KeyPair {
 
     # [1] is ECDSA on the NIST P-384 curve, the curve the NSA's CNSA suite
     # recommends; it's ecdsa with a fixed length of 384.
-    Write-Host "  Types:  [1] ECDSA P-384 (recommended)   [2] ed25519   [3] ecdsa   [4] rsa"
+    Write-Host "  Types:  [1] ECDSA P-384 (CNSA 1.0)   [2] ed25519   [3] ecdsa   [4] rsa"
     $bits = ""
     while ($true) {
         $answer = (Read-Host "  Type     [1]").Trim()
