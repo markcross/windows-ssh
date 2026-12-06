@@ -6,7 +6,7 @@
 
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
-$Version = "0.28"
+$Version = "0.29"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -1010,13 +1010,18 @@ function Get-NotesPQMention {
         $text = $text.Trim()
         if ($text -match 'OpenSSH (\d+\.\d+(p\d+)?)(/\S+)?\s*\(\d{4}-\d{2}-\d{2}\)') { $release = $Matches[1] }
         if ($text -match '(?i)(ml-?dsa|slh-?dsa)') {
-            # About 40 characters either side of the match (no [Math]:: calls,
-            # which Constrained Language Mode may block).
+            # From about 40 characters before the match to the end of its
+            # sentence (the next ". "), at most 200 characters after it.
+            # No [Math]:: calls, which Constrained Language Mode may block.
             $at = $text.IndexOf($Matches[0])
             $from = $at - 40
             if ($from -lt 0) { $from = 0 }
-            $to = $at + $Matches[0].Length + 40
-            if ($to -gt $text.Length) { $to = $text.Length }
+            $limit = $at + $Matches[0].Length + 200
+            if ($limit -gt $text.Length) { $limit = $text.Length }
+            $to = $limit
+            $dot = $text.IndexOf(". ", $at)
+            if ($dot -ge 0 -and $dot + 1 -lt $limit) { $to = $dot + 1 }
+            elseif ($text.EndsWith(".") -and $limit -eq $text.Length) { $to = $text.Length }
             $snippet = $text.Substring($from, $to - $from)
             if ($from -gt 0) { $snippet = "…" + $snippet }
             if ($to -lt $text.Length) { $snippet += "…" }
