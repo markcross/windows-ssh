@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.26
+📡 windows-ssh Quick Connect Menu v0.27
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -45,7 +45,7 @@ Then brings up the following:
 After a number:  e edit   + insert above   - insert below   d delete
                   < up   > down   , top   . bottom
                   c copy from host   p push to host   i install a key on this host
-On its own:       x exit   REVERT undo last change   ka add key   kl list keys
+On its own:       x exit   REVERT undo last change   ka add key   kl list keys   kw key watch
 
 Enter the number of your choice:
 ```
@@ -73,6 +73,7 @@ Enter the number of your choice:
 | `REVERT` | Undo the last change to `ssh-config-menu` (again to go further back) | [Backups and REVERT](#backups-and-revert) |
 | `ka` | Create a new key pair | [Managing SSH keys](#managing-ssh-keys-ka-and-kl) |
 | `kl` | Open the key list in a new window | [Managing SSH keys](#managing-ssh-keys-ka-and-kl) |
+| `kw` | Key watch: check for new OpenSSH releases and key types since your last check | [Key watch](#key-watch-kw) |
 | `x` | Exit | |
 
 Letters can be typed in either case (`6E`, `X`, `revert`), except that delete needs `YES` in capitals.
@@ -107,7 +108,7 @@ The result disappears at the next redraw.
       in key list · used by: cane
 
 After a number:  e edit comment   p passphrase   d delete   i install on a host
-On its own:       ka add key   x close
+On its own:       ka add key   kw key watch   x close
 
 ✅ Created id_ed25519_2026-11-24.
 
@@ -133,6 +134,7 @@ The line starting `✅` is the result of the last action (here, `ka` creating a 
 | `0d` | Delete key 0 (type `YES` in capitals to confirm; the files are moved to `.ssh\deleted\`, not erased) |
 | `0i` | Install key 0 on one of your menu hosts |
 | `ka` | Create a new key pair |
+| `kw` | Key watch, as in the main menu |
 | `x` | Close the key window |
 
 `p` means **passphrase** here, but **push** in the main menu. The two windows each have their own letters, and numbers here are key numbers, not menu entries.
@@ -149,7 +151,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.26`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.27`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -159,6 +161,7 @@ The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.26`. T
 | `%USERPROFILE%\ssh-config-menu` | Your key list and menu entries ([format](#ssh-config-menu)) |
 | `%USERPROFILE%\ssh-config-menu.bak.1` … `.bak.10` | The last 10 versions of `ssh-config-menu`, newest first, made before each change from the menu ([Backups and REVERT](#backups-and-revert)) |
 | `%USERPROFILE%\ssh-config-menu.mldsa-noticed` | Created once, the first time the menu finds post-quantum key types, so the notice isn't repeated ([When ML-DSA arrives](#when-ml-dsa-arrives)) |
+| `%USERPROFILE%\ssh-config-menu.watch` | The baseline for `kw` (key watch): what was installed and released when you last saved a check ([Key watch](#key-watch-kw)) |
 | `%USERPROFILE%\ssh-config-menu.scp` | The last copy (`c`) and push (`p`) paths used for each host ([Copying files](#copying-files-from-a-host-scp)) |
 | `%USERPROFILE%\.ssh\` | Your keys (or the folder set on the `.ssh = ` line) |
 | `%USERPROFILE%\.ssh\deleted\<date_time>\` | Keys deleted from the key window, moved rather than erased |
@@ -342,6 +345,7 @@ Windows uses the same file names as Linux: the private key has no extension (`id
 | `0d` | Delete key 0. It shows which menu entries use it, then you must type `YES` in capitals. The key files are **moved** to `.ssh\deleted\<date_time>\` rather than erased, the key is removed from ssh-agent, and its line is removed from the key list in `ssh-config-menu`. |
 | `0i` | Install key 0 on one of your menu hosts (see below) |
 | `ka` | Add a key pair, as above |
+| `kw` | [Key watch](#key-watch-kw): what's new in OpenSSH since your last check |
 | `x` | Close the key window |
 
 You can also open the key window directly with `.\ssh.ps1 keys`.
@@ -432,6 +436,42 @@ GitHub then emails you, and shows a notification at https://github.com/notificat
 
 - Add the releases feed to any RSS/Atom reader (including Outlook's RSS Feeds folder): https://github.com/PowerShell/Win32-OpenSSH/releases.atom
 - For upstream OpenSSH releases, join the low-traffic announcements mailing list: https://lists.mindrot.org/mailman/listinfo/openssh-unix-announce
+
+#### Key watch (`kw`)
+
+`kw`, in the main menu or the key window, does this checking for you. It takes a snapshot and, from then on, shows what changed since your last saved snapshot:
+
+```
+🔭 Key watch: checking your OpenSSH and what has been released...
+   Compared with the baseline saved 2026-12-06 14:05
+
+   Installed OpenSSH      OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2
+   Your key types         8 types (no post-quantum signature keys yet)
+   PQ key exchange        sntrup761x25519-sha512@openssh.com
+   Microsoft release      v9.8.1.0p1-Preview → v10.0.0.0p2-Preview   🆕
+     published            2026-11-20
+   OpenSSH (upstream)     10.2
+   Notes mention PQ keys  no
+
+   Microsoft has released a newer OpenSSH than yours; Windows Update usually delivers it later.
+
+Save this as the new baseline? (y/N):
+```
+
+| Line | Comes from |
+|---|---|
+| Installed OpenSSH | `ssh -V` on your PC |
+| Your key types | `ssh -Q key-plain`. When it changes, the types that were added or removed are listed |
+| PQ key exchange | the `mlkem` / `sntrup` entries in `ssh -Q kex` |
+| Microsoft release | the latest release of [Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH/releases), from GitHub's public API (no account needed) |
+| OpenSSH (upstream) | the newest version in [OpenSSH's release notes](https://www.openssh.com/releasenotes.html) |
+| Notes mention PQ keys | whether those notes mention ML-DSA or SLH-DSA, i.e. post-quantum signature keys |
+
+- **Changes are marked 🆕** and stay flagged until you answer `y` to save a new baseline, so you can't miss one by glancing away.
+- **The first run** has no baseline, so it just shows the current state and offers to save it.
+- **It runs only when you ask,** so normal start-up never waits on the network.
+- **If a site can't be reached** (common behind a corporate proxy), that line says "couldn't check" and shows the last known value. The local lines still work, so a Windows Update that brings new key types is always caught. A value that couldn't be checked keeps its previous one when you save.
+- **The baseline** is saved in `%USERPROFILE%\ssh-config-menu.watch`. Delete it to start over.
 
 Microsoft's general documentation for OpenSSH on Windows is at https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_overview. It's useful background but doesn't track versions.
 
@@ -716,7 +756,7 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.26`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.27`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
