@@ -6,7 +6,7 @@
 
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
-$Version = "0.27"
+$Version = "0.28"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -997,6 +997,36 @@ function Get-MajorMinor {
     return -1
 }
 
+# Where the release notes first mention post-quantum signature keys, e.g.
+#   yes (OpenSSH 10.6: "…added experimental ML-DSA keys…")
+# The notes list releases newest first, each under a heading like
+# "OpenSSH 10.6/10.6p1 (2026-04-02)"; the heading above the first mention
+# says which release it's in. Line by line, cmdlets and string methods only.
+function Get-NotesPQMention {
+    param($notes)
+    $release = ""
+    foreach ($line in ($notes -split "`n")) {
+        $text = (($line -replace '<[^>]+>', ' ') -replace '&nbsp;', ' ') -replace '\s+', ' '
+        $text = $text.Trim()
+        if ($text -match 'OpenSSH (\d+\.\d+(p\d+)?)(/\S+)?\s*\(\d{4}-\d{2}-\d{2}\)') { $release = $Matches[1] }
+        if ($text -match '(?i)(ml-?dsa|slh-?dsa)') {
+            # About 40 characters either side of the match (no [Math]:: calls,
+            # which Constrained Language Mode may block).
+            $at = $text.IndexOf($Matches[0])
+            $from = $at - 40
+            if ($from -lt 0) { $from = 0 }
+            $to = $at + $Matches[0].Length + 40
+            if ($to -gt $text.Length) { $to = $text.Length }
+            $snippet = $text.Substring($from, $to - $from)
+            if ($from -gt 0) { $snippet = "…" + $snippet }
+            if ($to -lt $text.Length) { $snippet += "…" }
+            $where = if ($release) { "OpenSSH $($release): " } else { "" }
+            return "yes ($where`"$snippet`")"
+        }
+    }
+    return "no"
+}
+
 function Get-WatchCurrent {
     $now = @{}
     $errors = @()
@@ -1026,7 +1056,7 @@ function Get-WatchCurrent {
         $notes = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop `
             -Uri "https://www.openssh.com/releasenotes.html").Content
         if ($notes -match 'OpenSSH (\d+\.\d+(p\d+)?)') { $now.OpenSSHLatest = $Matches[1] }
-        $now.OpenSSHNotesPQ = if ($notes -match '(?i)(ml-?dsa|slh-?dsa)') { "yes" } else { "no" }
+        $now.OpenSSHNotesPQ = Get-NotesPQMention $notes
     } catch {
         $errors += "www.openssh.com ($($_.Exception.Message))"
     }
