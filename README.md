@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.29
+📡 windows-ssh Quick Connect Menu v0.30
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -45,7 +45,7 @@ Then brings up the following:
 After a number:  e edit   + insert above   - insert below   d delete
                   < up   > down   , top   . bottom
                   c copy from host   p push to host   i install a key on this host
-On its own:       x exit   REVERT undo last change   ka add key   kl list keys   kw key watch
+On its own:       x exit   REVERT undo last change   ka add key   kl list keys   kw key watch   update
 
 Enter the number of your choice:
 ```
@@ -74,6 +74,7 @@ Enter the number of your choice:
 | `ka` | Create a new key pair | [Managing SSH keys](#managing-ssh-keys-ka-and-kl) |
 | `kl` | Open the key list in a new window | [Managing SSH keys](#managing-ssh-keys-ka-and-kl) |
 | `kw` | Key watch: check for new OpenSSH releases and key types since your last check | [Key watch](#key-watch-kw) |
+| `update` | Check GitHub for a newer version now, and offer to install it (standard install only) | [Updating](#updating) |
 | `x` | Exit | |
 
 Letters can be typed in either case (`6E`, `X`, `revert`), except that delete needs `YES` in capitals.
@@ -151,13 +152,15 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.29`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.30`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
 | File | What it is |
 |---|---|
 | `%USERPROFILE%\ssh.ps1` | The script |
+| `%USERPROFILE%\ssh.ps1.previous` | The version replaced by the last in-menu update, so you can go back ([Updating](#updating)) |
+| `%USERPROFILE%\ssh-config-menu.update-check` | The date of the last automatic update check (once a day) |
 | `%USERPROFILE%\ssh-config-menu` | Your key list and menu entries ([format](#ssh-config-menu)) |
 | `%USERPROFILE%\ssh-config-menu.bak.1` … `.bak.10` | The last 10 versions of `ssh-config-menu`, newest first, made before each change from the menu ([Backups and REVERT](#backups-and-revert)) |
 | `%USERPROFILE%\ssh-config-menu.mldsa-noticed` | Created once, the first time the menu finds post-quantum key types, so the notice isn't repeated ([When ML-DSA arrives](#when-ml-dsa-arrives)) |
@@ -756,11 +759,28 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.29`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.30`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
-Run the two commands in **step 2** again. They replace `ssh.ps1` only. Your `ssh-config-menu`, its backups and your scp history are separate files and aren't touched. Then check the version in the menu title.
+**From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
+
+```
+🆕 windows-ssh v0.31 is available (you have v0.30).
+   What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
+   Your ssh-config-menu, backups and scp history aren't touched.
+
+Update now? (y/N):
+```
+
+- **`y`:** it downloads the new `ssh.ps1` to a temporary file and checks it really is this script, with a version line. It then saves your current copy as `ssh.ps1.previous`, puts the new one in place and unblocks it. Start `.\ssh.ps1` again to use it.
+- **`n`:** the menu starts as normal, and you aren't asked again until the next day.
+- **`update`,** typed in the menu, checks straight away at any time.
+- **Only the standard install is updated.** A copy run from anywhere else is never checked or replaced; `update` just says so.
+- **If GitHub can't be reached,** the automatic check stays silent and the menu starts normally. `update` tells you why.
+- **To go back to the previous version:** `Copy-Item "$env:USERPROFILE\ssh.ps1.previous" "$env:USERPROFILE\ssh.ps1" -Force`
+
+**By hand.** Run the two commands in **step 2** again. They replace `ssh.ps1` only. Your `ssh-config-menu`, its backups and your scp history are separate files and aren't touched. Then check the version in the menu title.
 
 ### If something goes wrong
 
