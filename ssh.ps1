@@ -1,4 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
+# v0.31
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -6,7 +7,8 @@
 
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
-$Version = "0.30"
+# Keep the "# vX.XX" line at the top of the file the same.
+$Version = "0.31"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -1538,6 +1540,14 @@ function ConvertTo-VersionNumber {
     return -1
 }
 
+# A unique ?nocache=... on each download: GitHub ignores it, but browser and
+# corporate proxy caches treat it as a new address, so they can't hand back an
+# old copy of the file.
+function Get-NoCacheUrl {
+    param($url)
+    return "$($url)?nocache=$(Get-Date -Format 'yyyyMMddHHmmss')"
+}
+
 # Downloads the current ssh.ps1 from GitHub to a temporary file and checks it.
 # Returns @{ Newer; File } if it's a newer version, @{ Latest } if not, or
 # @{ Error } if it couldn't be fetched or doesn't look like this script.
@@ -1545,7 +1555,7 @@ function Get-NewerScript {
     param($TimeoutSec)
     $tmp = "$StandardScriptPath.download"
     try {
-        Invoke-WebRequest -UseBasicParsing -TimeoutSec $TimeoutSec -Uri $UpdateUrl -OutFile $tmp -ErrorAction Stop
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec $TimeoutSec -Uri (Get-NoCacheUrl $UpdateUrl) -OutFile $tmp -ErrorAction Stop
     } catch {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         return @{ Error = $_.Exception.Message }
@@ -1625,7 +1635,7 @@ function Invoke-UpdateCheck {
 function Show-LatestReadme {
     $readme = "$env:TEMP\windows-ssh-README.md"
     try {
-        Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri $ReadmeUrl -OutFile $readme -ErrorAction Stop
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri (Get-NoCacheUrl $ReadmeUrl) -OutFile $readme -ErrorAction Stop
     } catch {
         Write-Host "   (Couldn't download the README: $($_.Exception.Message))" -ForegroundColor Yellow
         return
