@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.32
+# v0.33
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -8,7 +8,7 @@
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.32"
+$Version = "0.33"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -1630,10 +1630,9 @@ function Invoke-UpdateCheck {
     return $true
 }
 
-# After an update: fetch the README to the temp folder and page through it
-# (Space = next page, Enter = next line, Q = quit). Read as UTF-8, which it is.
-# Out-Host writes straight to the screen: piping to more inside a function
-# had its output captured as the function's result, so nothing was shown.
+# After an update: fetch the README to the temp folder and open it in
+# Notepad, in its own window. (Paging it in the console didn't show: and this
+# code runs from the version being updated *from*, so keep it simple.)
 function Show-LatestReadme {
     $readme = "$env:TEMP\windows-ssh-README.md"
     try {
@@ -1643,10 +1642,7 @@ function Show-LatestReadme {
         return
     }
     Write-Host "`n📖 The latest README follows (saved as $readme)." -ForegroundColor Cyan
-    Read-Host "   Space = next page, Enter = next line, Q = quit. Press Enter to start" | Out-Null
-    # No try/catch here: Q stops the pager by stopping the pipeline, and a
-    # catch could turn that into printing the whole file.
-    Get-Content -LiteralPath $readme -Encoding UTF8 | Out-Host -Paging
+    Start-Process notepad.exe -ArgumentList "`"$readme`""
 }
 
 # --- Main menu loop ---
