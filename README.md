@@ -66,6 +66,7 @@ Enter the number of your choice:
 | `6i` | Install one of your public keys on entry 6's host | [Installing a public key](#installing-a-public-key-on-a-host) |
 | `6c` | Copy files from entry 6's host to this PC (scp) | [Copying files](#copying-files-from-a-host-scp) |
 | `6p` | Push files from this PC to entry 6's host (scp) | [Pushing files](#pushing-files-to-a-host-scp) |
+| *(alias `-----`)* | A separator line, drawn across the menu to group entries. Edit, move and delete it like any entry | [Separator lines](#separator-lines) |
 | *Configure number* | Open `ssh-config-menu` in Notepad (the number straight after the last entry, `[5]` above) | |
 | `REVERT` | Undo the last change to `ssh-config-menu` (again to go further back) | [Backups and REVERT](#backups-and-revert) |
 | `ka` | Create a new key pair | [Managing SSH keys](#managing-ssh-keys-ka-and-kl) |
@@ -204,6 +205,8 @@ Username → username on the remote host
 Keyname → the key filename (must exist under the .ssh path define on your first line of ssh-config-menu )
 ```
 
+A line whose Alias starts with `-----` is a separator rather than a host, e.g. `-----#-#-#-` or `----- Production#-#-#-`. See [Separator lines](#separator-lines).
+
 ### Optional: start in a folder on the remote host
 
 Add a fifth field, "Alias#Host#Username#Keyname#Folder", and the menu will SSH in and `cd` to that folder in one step. Lines without it work exactly as before.
@@ -263,7 +266,9 @@ Save? (y/N): y
 
 **Moving** only reorders host lines. Key lines, comments and blank lines in `ssh-config-menu` stay where they are.
 
-**Separator lines:** give an entry an alias starting with `-----` to draw a line across the menu, e.g. to group your hosts. Only the alias is asked for; the other fields are filled with `-`. The line is as wide as the longest entry, and anything after the dashes is kept as a label:
+#### Separator lines
+
+Give an entry an alias starting with `-----` to draw a line across the menu, e.g. to group your hosts. Only the alias is asked for; the other fields are filled with `-`. The line is as wide as the longest entry, and anything after the dashes is kept as a label:
 
 ```
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
