@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.35
+# v0.36
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -9,7 +9,7 @@
 # from>. Every pull request bumps it, even README-only ones, so you can tell
 # which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.35"
+$Version = "0.36"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -1522,6 +1522,170 @@ function Send-ToHost {
     Set-Status "📤 Sent $what to $($target):$dest`nRunning: $cmdText" Cyan
 }
 
+# --- Server check (kc): what each server accepts, and whether a stronger key
+# type could be used. Report written to %TEMP% and opened in Notepad. ---
+# Per host it runs `ssh -vv -o BatchMode=yes -o ConnectTimeout=5 ... exit`:
+# BatchMode never prompts (no password or passphrase), and the information we
+# need is exchanged before login, so it's there even if the login fails.
+#   server-sig-algs=<...>          key types the server accepts for logging in
+#   peer server KEXINIT proposal,
+#     then "KEX algorithms: ..."   key exchange methods the server offers
+#   kex: algorithm: ...            key exchange this connection used
+$PQKexPattern = '(?i)(mlkem|sntrup|kyber)'
+
+function Get-ServerInfo {
+    param($entry)
+    $target = "$($entry.Username)@$($entry.Host)"
+    $lines = @()
+    try {
+        $lines = @(& ssh -vv -o BatchMode=yes -o ConnectTimeout=5 -i $entry.KeyPath $target exit 2>&1 | ForEach-Object { "$_" })
+    } catch {
+        return @{ Error = $_.Exception.Message }
+    }
+    $info = @{ SigAlgs = @(); ServerKex = @(); KexUsed = ""; HostKeyAlg = ""; Error = "" }
+    $inServerProposal = $false
+    foreach ($l in $lines) {
+        if ($l -match 'server-sig-algs=<([^>]*)>') { $info.SigAlgs = @($Matches[1] -split ',' | Where-Object { $_ }) }
+        if ($l -match 'peer server KEXINIT proposal') { $inServerProposal = $true; continue }
+        if ($inServerProposal -and $l -match 'KEX algorithms: (.*)$') {
+            $info.ServerKex = @($Matches[1].Trim() -split ',' | Where-Object { $_ })
+            $inServerProposal = $false
+        }
+        if ($l -match 'kex: algorithm: (\S+)') { $info.KexUsed = $Matches[1] }
+        if ($l -match 'kex: host key algorithm: (\S+)') { $info.HostKeyAlg = $Matches[1] }
+    }
+    $joined = $lines -join "`n"
+    if ($joined -match 'Host key verification failed') {
+        # Checked first: the key exchange is agreed *before* the host key is
+        # rejected, so KexUsed is set but server-sig-algs never arrives.
+        $info.Error = "host key not yet accepted: connect once (pick its number) and accept it, then run kc again"
+    } elseif (-not $info.KexUsed) {
+        # Never got as far as agreeing a key exchange: say why if we can tell.
+        if ($joined -match '(?i)timed out') { $info.Error = "couldn't connect (timed out)" }
+        elseif ($joined -match '(?i)Could not resolve hostname') { $info.Error = "couldn't connect (host name not found)" }
+        elseif ($joined -match '(?i)Connection refused') { $info.Error = "couldn't connect (connection refused)" }
+        else { $info.Error = "couldn't connect" }
+    }
+    return $info
+}
+
+# The key type an entry uses, as the server would name it: the first word of
+# its .pub file, e.g. ecdsa-sha2-nistp384.
+function Get-EntryKeyType {
+    param($entry)
+    $pub = "$($entry.KeyPath).pub"
+    if (-not (Test-Path -LiteralPath $pub)) { return "" }
+    $first = "$(Get-Content -LiteralPath $pub -TotalCount 1)"
+    return ($first -split ' ')[0]
+}
+
+# Recommended key types, strongest first: plain ML-DSA-87 (CNSA 2.0) if this
+# PC can make it, then ECDSA P-384 (CNSA 1.0).
+function Get-RecommendedKeyTypes {
+    $local = @(Get-PlainKeyTypes)
+    $rec = @($local | Where-Object { $_ -match '(?i)ml-?dsa-?87' -and $_ -notmatch '(?i)(ed25519|ed448|ecdsa|nistp\d+|rsa)' })
+    if ($local -contains "ecdsa-sha2-nistp384") { $rec += "ecdsa-sha2-nistp384" }
+    return $rec
+}
+
+function Get-KeyTypeDescription {
+    param($t)
+    if ($t -eq "ecdsa-sha2-nistp384") { return "P-384, CNSA 1.0" }
+    if ($t -match '(?i)ml-?dsa-?87') { return "ML-DSA-87, CNSA 2.0" }
+    return ""
+}
+
+# Checks one entry and returns its report lines plus a verdict
+# (ok / upgrade / unknown / error) for the summary.
+function Get-ServerCheckReport {
+    param($index, $entry, $recommended, $localKex)
+    $target = "$($entry.Username)@$($entry.Host)"
+    $out = @("[$index] $target ($($entry.Alias))")
+    $info = Get-ServerInfo $entry
+    if ($info.Error) {
+        $out += "    ⚠️ $($info.Error)"
+        return @{ Lines = $out; Verdict = "error" }
+    }
+
+    $mine = Get-EntryKeyType $entry
+    $mineText = if ($mine) { "$mine  ($($entry.Keyname))" } else { "unknown: no $($entry.Keyname).pub in $sshDir" }
+    $out += "    Your key            $mineText"
+
+    $verdict = "unknown"
+    if ($info.SigAlgs.Count -eq 0) {
+        $out += "    Server accepts      can't tell (the server doesn't list them; older servers don't)"
+    } else {
+        $out += "    Server accepts      $($info.SigAlgs -join ', ')"
+        $best = ""
+        foreach ($r in $recommended) {
+            if ($info.SigAlgs -contains $r) { $best = $r; break }
+        }
+        $desc = Get-KeyTypeDescription $best
+        if (-not $best) {
+            $out += "    → None of the recommended key types ($($recommended -join ', ')) is accepted by this server."
+        } elseif ($mine -eq $best) {
+            $out += "    ✅ Already using the recommended key type ($best, $desc)"
+            $verdict = "ok"
+        } else {
+            $out += "    → UPGRADE POSSIBLE: $best ($desc). Create it with ka, then install it with $($index)i."
+            $verdict = "upgrade"
+        }
+        $pqKeys = @($info.SigAlgs | Where-Object { $_ -match $PQKeyPattern })
+        if ($pqKeys.Count -gt 0) { $out += "    Post-quantum keys   the server accepts: $($pqKeys -join ', ')" }
+    }
+
+    $out += "    Key exchange used   $($info.KexUsed)"
+    $serverPQ = @($info.ServerKex | Where-Object { $_ -match $PQKexPattern })
+    if ($info.KexUsed -match $PQKexPattern) {
+        $out += "    ✅ Post-quantum key exchange in use"
+    } elseif ($serverPQ.Count -gt 0) {
+        $usable = @($serverPQ | Where-Object { $localKex -contains $_ })
+        if ($usable.Count -gt 0) {
+            $out += "    Server also offers  $($serverPQ -join ', ') (post-quantum; your OpenSSH supports it, so check your ssh settings)"
+        } else {
+            $out += "    Server also offers  $($serverPQ -join ', ') (post-quantum: your OpenSSH can't use it yet)"
+        }
+    } else {
+        $out += "    Server offers no post-quantum key exchange"
+    }
+    return @{ Lines = $out; Verdict = $verdict }
+}
+
+function Show-ServerCheck {
+    $entries = @(Build-MenuItems $hosts $sshDir)
+    $recommended = @(Get-RecommendedKeyTypes)
+    $localKex = @()
+    try { $localKex = @(& ssh -Q kex 2>$null) } catch { }
+    $ver = ""
+    try { $ver = "$(@(& ssh -V 2>&1) | Select-Object -First 1)" } catch { }
+
+    $report = @(
+        "windows-ssh server check — $(Get-Date -Format 'yyyy-MM-dd HH:mm') — $ver",
+        "Recommended key types, strongest first: $($recommended -join ', ')",
+        ""
+    )
+    $counts = @{ ok = 0; upgrade = 0; unknown = 0; error = 0 }
+    $checked = 0
+    Write-Host "`n🛡️ Checking each server (up to 5 seconds each)..." -ForegroundColor Cyan
+    for ($i = 0; $i -lt $entries.Count; $i++) {
+        $e = $entries[$i]
+        if ($e.IsSeparator) { continue }
+        Write-Host "   [$i] $($e.Username)@$($e.Host)"
+        $r = Get-ServerCheckReport $i $e $recommended $localKex
+        $report += $r.Lines
+        $report += ""
+        $counts[$r.Verdict]++
+        $checked++
+    }
+    $summary = "Summary: $checked checked · $($counts.upgrade) can upgrade · $($counts.ok) already recommended · $($counts.unknown) can't tell · $($counts.error) couldn't check"
+    $report += $summary
+
+    $file = "$env:TEMP\windows-ssh-server-check.txt"
+    Set-Content -LiteralPath $file -Value $report -Encoding UTF8
+    Start-Process notepad.exe -ArgumentList "`"$file`""
+    Set-Status "🛡️ Server check report opened in Notepad ($file). $summary" Cyan
+}
+
 # --- Self-update: only for the standard install, %USERPROFILE%\ssh.ps1 ---
 # Checked at start-up at most once a day (5 second timeout), or straight away
 # with "update". A copy run from anywhere else is never checked or replaced.
@@ -1692,7 +1856,8 @@ do {
     Write-Host "`nAfter a number:  e edit   + insert above   - insert below   d delete" -ForegroundColor DarkGray
     Write-Host "                  < up   > down   , top   . bottom" -ForegroundColor DarkGray
     Write-Host "                  c copy from host   p push to host   i install a key on this host" -ForegroundColor DarkGray
-    Write-Host "On its own:       x exit   REVERT undo last change   ka add key   kl list keys   kw key watch   update" -ForegroundColor DarkGray
+    Write-Host "On its own:       x exit   REVERT undo last change   update" -ForegroundColor DarkGray
+    Write-Host "                  ka add key   kl list keys   kw key watch   kc check servers" -ForegroundColor DarkGray
     if ($StatusText) {
         Write-Host "`n$StatusText" -ForegroundColor $StatusColor
         Set-Status ""
@@ -1710,7 +1875,7 @@ do {
             $action = "update"
             $isValid = $true
         }
-        elseif ($choiceRaw -match '^(ka|kl|kw)$') {
+        elseif ($choiceRaw -match '^(ka|kl|kw|kc)$') {
             $action = $choiceRaw.ToLower()
             $isValid = $true
         }
@@ -1752,6 +1917,10 @@ do {
     if ($action -eq "kl") {
         Start-Process powershell.exe -ArgumentList "-File", "`"$PSCommandPath`"", "keys"
         Set-Status "🔑 Key list opened in a new window." DarkGray
+        continue
+    }
+    if ($action -eq "kc") {
+        try { Show-ServerCheck } catch { Set-Status "❌ $($_.Exception.Message)" Red }
         continue
     }
     if ($action -eq "kw") {
