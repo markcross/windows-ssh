@@ -1,14 +1,15 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.33
+# v0.34
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
 #   doesn't work
 
-# Version shown in the menu title: 0.<number of the pull request that last
-# changed this script>, so you can tell which change your copy includes.
+# Version shown in the menu title: 0.<number of the pull request it came
+# from>. Every pull request bumps it, even README-only ones, so you can tell
+# which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.33"
+$Version = "0.34"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 

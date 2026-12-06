@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.33
+📡 windows-ssh Quick Connect Menu v0.34
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -152,7 +152,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.33`, and so does the second line of `ssh.ps1` itself (`# v0.33`), so you can check a file without running it. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.34`, and so does the second line of `ssh.ps1` itself (`# v0.34`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -759,14 +759,14 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.33`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.34`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
 **From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
 
 ```
-🆕 windows-ssh v0.34 is available (you have v0.33).
+🆕 windows-ssh v0.35 is available (you have v0.34).
    What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
    Your ssh-config-menu, backups and scp history aren't touched.
 
@@ -822,4 +822,18 @@ Enjoy
 
 The version shown in the menu title, with what changed in it.
 
+- v0.19 Version number shown in the menu title
+- v0.20 Separator lines in the menu (alias starting -----)
+- v0.21 ka defaults to ECDSA P-384; title renamed windows-ssh Quick Connect Menu
+- v0.22 ka option 1 labelled ECDSA P-384 (CNSA 1.0); ML-DSA keys detected automatically
+- v0.24 ka ignores certificate key types; pauses so ssh-keygen errors can be read
+- v0.25 ka lists every key type your OpenSSH offers; passphrase rounds (-a) prompt; ML-DSA hybrid labels
+- v0.26 Post-quantum and hybrid key type labels; post-quantum key exchange line in kl; next free key name
+- v0.27 kw key watch: snapshot of OpenSSH releases and key types, showing changes
+- v0.28 kw shows where the OpenSSH release notes mention post-quantum keys
+- v0.29 kw quotes the release notes mention to the end of its sentence
+- v0.30 Self-update from GitHub (standard install only), with the README shown afterwards
+- v0.31 Version line at the top of ssh.ps1; update downloads bypass caches (?nocache)
+- v0.32 Fix for the README not showing after an update
 - v0.33 Finalised README display after update
+- v0.34 Version history added for v0.19 onwards
