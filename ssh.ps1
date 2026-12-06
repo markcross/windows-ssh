@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.36
+# v0.37
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -9,7 +9,7 @@
 # from>. Every pull request bumps it, even README-only ones, so you can tell
 # which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.36"
+$Version = "0.37"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -1561,7 +1561,7 @@ function Get-ServerInfo {
         $info.Error = "host key not yet accepted: connect once (pick its number) and accept it, then run kc again"
     } elseif (-not $info.KexUsed) {
         # Never got as far as agreeing a key exchange: say why if we can tell.
-        if ($joined -match '(?i)timed out') { $info.Error = "couldn't connect (timed out)" }
+        if ($joined -match '(?i)timed out') { $info.Error = "couldn't connect (timed out): is the host up, and are you on its network or VPN?" }
         elseif ($joined -match '(?i)Could not resolve hostname') { $info.Error = "couldn't connect (host name not found)" }
         elseif ($joined -match '(?i)Connection refused') { $info.Error = "couldn't connect (connection refused)" }
         else { $info.Error = "couldn't connect" }
@@ -1649,6 +1649,20 @@ function Get-ServerCheckReport {
         $out += "    Server offers no post-quantum key exchange"
     }
     return @{ Lines = $out; Verdict = $verdict }
+}
+
+# <n>kc: the same check for one host, shown on screen.
+function Show-OneServerCheck {
+    param($index, $entry)
+    Write-Host "`n🛡️ Checking [$index] $($entry.Username)@$($entry.Host) (up to 5 seconds)...`n" -ForegroundColor Cyan
+    $localKex = @()
+    try { $localKex = @(& ssh -Q kex 2>$null) } catch { }
+    $r = Get-ServerCheckReport $index $entry @(Get-RecommendedKeyTypes) $localKex
+    foreach ($l in $r.Lines) { Write-Host "  $l" }
+    Write-Host "`nPress Enter to return to the menu..."
+    [void](Read-Host)
+    $verdicts = @{ ok = "already using the recommended key type"; upgrade = "a stronger key type can be used"; unknown = "can't tell which key types it accepts"; error = "couldn't check" }
+    Set-Status "🛡️ [$index] $($entry.Username)@$($entry.Host): $($verdicts[$r.Verdict])." Cyan
 }
 
 function Show-ServerCheck {
@@ -1855,7 +1869,7 @@ do {
     Write-Host ("[{0}] Configure SSH Menu (edit config file)" -f $configIndex)
     Write-Host "`nAfter a number:  e edit   + insert above   - insert below   d delete" -ForegroundColor DarkGray
     Write-Host "                  < up   > down   , top   . bottom" -ForegroundColor DarkGray
-    Write-Host "                  c copy from host   p push to host   i install a key on this host" -ForegroundColor DarkGray
+    Write-Host "                  c copy from host   p push to host   i install a key on this host   kc check this host" -ForegroundColor DarkGray
     Write-Host "On its own:       x exit   REVERT undo last change   update" -ForegroundColor DarkGray
     Write-Host "                  ka add key   kl list keys   kw key watch   kc check servers" -ForegroundColor DarkGray
     if ($StatusText) {
@@ -1883,7 +1897,7 @@ do {
             $action = "revert"
             $isValid = $true
         }
-        elseif ($choiceRaw -match '^(\d+)([e+\-<>,.dicp])$') {
+        elseif ($choiceRaw -match '^(\d+)(kc|[e+\-<>,.dicp])$') {
             $action = $Matches[2].ToLower()
             $choiceRaw = $Matches[1]
             $n = [int]$choiceRaw
@@ -1938,7 +1952,7 @@ do {
             $choice = [int]$choiceRaw
             if ($menuItems.Count -gt 0) { $entry = $menuItems[$choice] }
         }
-        if ($entry -and $entry.IsSeparator -and ($action -eq "c" -or $action -eq "p" -or $action -eq "i")) {
+        if ($entry -and $entry.IsSeparator -and ($action -eq "c" -or $action -eq "p" -or $action -eq "i" -or $action -eq "kc")) {
             Set-Status "[$choice] is a separator line, not a host." DarkGray
             continue
         }
@@ -1952,6 +1966,7 @@ do {
                 "i"      { Install-ChosenKeyOnHost $choice $entry }
                 "c"      { Copy-FromHost $choice $entry }
                 "p"      { Send-ToHost $choice $entry }
+                "kc"     { Show-OneServerCheck $choice $entry }
                 "<"      { Move-Entry $choice ($choice - 1) }
                 ">"      { Move-Entry $choice ($choice + 1) }
                 ","      { Move-Entry $choice 0 }
