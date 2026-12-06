@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.28
+📡 windows-ssh Quick Connect Menu v0.29
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -151,7 +151,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.28`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.29`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -451,7 +451,7 @@ GitHub then emails you, and shows a notification at https://github.com/notificat
    Microsoft release      v9.8.1.0p1-Preview → v10.0.0.0p2-Preview   🆕
      published            2026-11-20
    OpenSSH (upstream)     10.2
-   Notes mention PQ keys  yes (OpenSSH 10.6: "…add experimental support for ML-DSA-87 keys…")
+   Notes mention PQ keys  yes (OpenSSH 10.6p2: "…add ssh-mldsa44-ed25519 as an allowed CA signature algorithm for certificates.…")
 
    Microsoft has released a newer OpenSSH than yours; Windows Update usually delivers it later.
 
@@ -465,7 +465,7 @@ Save this as the new baseline? (y/N):
 | PQ key exchange | the `mlkem` / `sntrup` entries in `ssh -Q kex` |
 | Microsoft release | the latest release of [Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH/releases), from GitHub's public API (no account needed) |
 | OpenSSH (upstream) | the newest version in [OpenSSH's release notes](https://www.openssh.com/releasenotes.html) |
-| Notes mention PQ keys | whether those notes mention ML-DSA or SLH-DSA (post-quantum signature keys), and if so the release it's under and a short quote around the first mention, so you can see what it says without opening the page |
+| Notes mention PQ keys | whether those notes mention ML-DSA or SLH-DSA (post-quantum signature keys), and if so the release it's under and a quote of the first mention, from just before it to the end of its sentence (up to 200 characters), so you can see what it says without opening the page |
 
 - **Changes are marked 🆕** and stay flagged until you answer `y` to save a new baseline, so you can't miss one by glancing away.
 - **The first run** has no baseline, so it just shows the current state and offers to save it.
@@ -756,7 +756,7 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.28`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.29`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
