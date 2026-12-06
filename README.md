@@ -822,18 +822,10 @@ Enjoy
 
 The version shown in the menu title, with what changed in it.
 
-- v0.19 Version number shown in the menu title
 - v0.20 Separator lines in the menu (alias starting -----)
 - v0.21 ka defaults to ECDSA P-384; title renamed windows-ssh Quick Connect Menu
-- v0.22 ka option 1 labelled ECDSA P-384 (CNSA 1.0); ML-DSA keys detected automatically
-- v0.24 ka ignores certificate key types; pauses so ssh-keygen errors can be read
 - v0.25 ka lists every key type your OpenSSH offers; passphrase rounds (-a) prompt; ML-DSA hybrid labels
 - v0.26 Post-quantum and hybrid key type labels; post-quantum key exchange line in kl; next free key name
 - v0.27 kw key watch: snapshot of OpenSSH releases and key types, showing changes
 - v0.28 kw shows where the OpenSSH release notes mention post-quantum keys
-- v0.29 kw quotes the release notes mention to the end of its sentence
 - v0.30 Self-update from GitHub (standard install only), with the README shown afterwards
-- v0.31 Version line at the top of ssh.ps1; update downloads bypass caches (?nocache)
-- v0.32 Fix for the README not showing after an update
-- v0.33 Finalised README display after update
-- v0.34 Version history added for v0.19 onwards
