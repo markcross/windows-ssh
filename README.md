@@ -7,6 +7,8 @@ AI tells me it is a "Windows-native interactive SSH orchestrator" inspired by Op
 I hope it is a complete key management toolset to create, manage ssh keys, ssh-agent management, ssh into machines; cd into a destination folder of your choice and scp files. It replaces putty and puttygen and uses native windows tools, negating forward upgrading concerns for putty security issues like CVE-2024-31497, as this will be maintained by windows update.
 It works for me in a extremely locked down corporate user profile environment after a few workarounds. Bonus, it also manages AWS .pem files, allowing you to add a passphrase were there never was one issued by Amazon at EC2 creation time for example.
 
+**New here?** Follow the step-by-step [Installation](#installation) instructions; the same page shows how to update.
+
 In your %USERPROFILE% I created a file called "ssh.ps1". The script was built up over time and polished by various AI coding sessions, as agentic coding is surely the way forwards?
 
 When I run a PowerShell icon from my task bar it comes up in my %USERPROFILE% so can now run the script linux style:
@@ -611,12 +613,97 @@ ssh -v -i "$env:USERPROFILE\.ssh\aws-prod.pem" ec2-user@<host>
 
 ## Installation
 
-Download and copy both the script "ssh.ps1" and skeleton "ssh-config-menu" to your %USERPROFILE% folder.
-If PowerShell refuses to run the downloaded script, unblock it once with `Unblock-File $env:USERPROFILE\ssh.ps1`.
-To update later, download `ssh.ps1` again and replace the old one: your `ssh-config-menu`, backups and scp history are separate files and are kept.
-Edit the first line .ssh, location definition is your are going non windows standard
-Replace the lines two and three with your "private keys"
-Remove my host line examples and define your own
+Everything goes into your own profile folder (`%USERPROFILE%`, e.g. `C:\Users\you`), so you don't need administrator rights, as long as Windows' OpenSSH Client is already there (step 1).
+
+### 1. Check OpenSSH is installed
+
+Open PowerShell (Start menu → **Windows PowerShell**) and run:
+
+```
+ssh -V
+```
+
+You should see something like `OpenSSH_for_Windows_9.5p1`. If you get *"ssh is not recognized"*, the OpenSSH Client isn't installed. It's under Settings → System → Optional features → **OpenSSH Client**, but adding it usually needs administrator rights, so on a work PC ask IT.
+
+Then check the ssh-agent service, which remembers your key passphrases:
+
+```
+Get-Service ssh-agent
+```
+
+`Running` is what you want. If it's `Stopped` (or its start type is `Disabled`), the menu still connects, but it can't cache passphrases, so you'll be asked for them each time. Starting the service and setting it to start automatically needs administrator rights; ask IT for `Set-Service ssh-agent -StartupType Automatic` and `Start-Service ssh-agent`.
+
+### 2. Download the script (also how you update)
+
+PowerShell opens in your profile folder. Run:
+
+```
+Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/markcross/windows-ssh/main/ssh.ps1" -OutFile "$env:USERPROFILE\ssh.ps1"
+```
+
+```
+Unblock-File "$env:USERPROFILE\ssh.ps1"
+```
+
+`Unblock-File` removes the "downloaded from the internet" mark, which can otherwise stop PowerShell running the script.
+
+### 3. First install only: download the example config
+
+```
+if (-not (Test-Path "$env:USERPROFILE\ssh-config-menu")) { Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/markcross/windows-ssh/main/ssh-config-menu" -OutFile "$env:USERPROFILE\ssh-config-menu" }
+```
+
+This only downloads it if you don't already have an `ssh-config-menu`, so running it again can never overwrite your hosts.
+
+### 4. Set up your config
+
+Open it in Notepad:
+
+```
+notepad "$env:USERPROFILE\ssh-config-menu"
+```
+
+- **Line 1** (`.ssh = "$env:USERPROFILE\.ssh\"`): leave it, unless your keys are kept somewhere else.
+- **Key lines** (`id_ecdsa_2024-04-17`, `2013_id_rsa`): replace them with the file names of your own private keys, or delete them if you don't have any keys yet.
+- **Host lines** (`Alias#Host#Username#Keyname`): delete the examples and add your own, or delete them all and add hosts from the menu instead.
+
+The format is explained under [ssh-config-menu](#ssh-config-menu).
+
+**No keys yet?** Save the file with just the `.ssh` line and carry on. In the menu, `ka` creates a key, `0+` adds your first host, and `0i` installs your key on it. See [Managing SSH keys](#managing-ssh-keys-ka-and-kl).
+
+### 5. First run
+
+```
+.\ssh.ps1 add
+```
+
+`add` loads the keys from your key list into ssh-agent, asking each passphrase once. After that, just run:
+
+```
+.\ssh.ps1
+```
+
+You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
+
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.22`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+
+### Updating
+
+Run the two commands in **step 2** again. They replace `ssh.ps1` only. Your `ssh-config-menu`, its backups and your scp history are separate files and aren't touched. Then check the version in the menu title.
+
+### If something goes wrong
+
+| You see | Fix |
+|---|---|
+| *"running scripts is disabled on this system"* | Allow your own scripts with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` (no admin needed). If it says the policy is set by Group Policy, ask IT. |
+| *"…is not digitally signed"* or a security warning when running it | Run the `Unblock-File` command from step 2. |
+| The title shows an old version after updating | GitHub's download link can serve the previous version for a few minutes. Wait and run step 2 again. Check which file you have with `Select-String "$env:USERPROFILE\ssh.ps1" -Pattern '^\$Version'`, and that you're running it from `C:\Users\you`. |
+| `Invoke-WebRequest` fails (404, or a proxy/network error) | The download links only work while the repository is public and your network allows `raw.githubusercontent.com`. Otherwise download `ssh.ps1` from GitHub in your browser and save it as `C:\Users\you\ssh.ps1`. |
+| *"The response content cannot be parsed because the Internet Explorer engine is not available"* | Keep `-UseBasicParsing` in the command, as shown above. |
+| An empty menu with `⚠️ No host entries found` | No host lines match the `Alias#Host#Username#Keyname` format. Check `ssh-config-menu`, or add one with `0+`. |
+| *"Cannot invoke method. Method invocation is supported only on core types in this language mode."* | Your PowerShell is in Constrained Language Mode. The current `ssh.ps1` works there, so update with step 2. |
+
+## Questions
 
 **How do I create key pairs in windows, example:**
 
