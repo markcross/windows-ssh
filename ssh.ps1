@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.37
+# v0.38
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -9,7 +9,7 @@
 # from>. Every pull request bumps it, even README-only ones, so you can tell
 # which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.37"
+$Version = "0.38"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -1899,6 +1899,9 @@ do {
         }
         elseif ($choiceRaw -match '^(\d+)(kc|[e+\-<>,.dicp])$') {
             $action = $Matches[2].ToLower()
+            # <n>kc gets its own name: plain "kc" (all servers) is handled
+            # before the per-entry actions and would otherwise catch it.
+            if ($action -eq "kc") { $action = "kc-one" }
             $choiceRaw = $Matches[1]
             $n = [int]$choiceRaw
             if ($menuItems.Count -eq 0) {
@@ -1952,7 +1955,7 @@ do {
             $choice = [int]$choiceRaw
             if ($menuItems.Count -gt 0) { $entry = $menuItems[$choice] }
         }
-        if ($entry -and $entry.IsSeparator -and ($action -eq "c" -or $action -eq "p" -or $action -eq "i" -or $action -eq "kc")) {
+        if ($entry -and $entry.IsSeparator -and ($action -eq "c" -or $action -eq "p" -or $action -eq "i" -or $action -eq "kc-one")) {
             Set-Status "[$choice] is a separator line, not a host." DarkGray
             continue
         }
@@ -1966,7 +1969,7 @@ do {
                 "i"      { Install-ChosenKeyOnHost $choice $entry }
                 "c"      { Copy-FromHost $choice $entry }
                 "p"      { Send-ToHost $choice $entry }
-                "kc"     { Show-OneServerCheck $choice $entry }
+                "kc-one" { Show-OneServerCheck $choice $entry }
                 "<"      { Move-Entry $choice ($choice - 1) }
                 ">"      { Move-Entry $choice ($choice + 1) }
                 ","      { Move-Entry $choice 0 }
