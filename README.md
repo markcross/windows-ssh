@@ -32,7 +32,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 SSH Quick Connect Menu v0.20
+📡 windows-ssh Quick Connect Menu v0.21
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -146,7 +146,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `SSH Quick Connect Menu v0.20`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.21`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -300,9 +300,9 @@ Changes made in Notepad (the "Configure SSH Menu" option) aren't backed up.
 ### Managing SSH keys: `ka` and `kl`
 
 **`ka`: add a key pair.** Asks for:
-- **Type:** `[1] ed25519` (default, recommended), `[2] ecdsa` or `[3] rsa`
-- **Length:** fixed at 256 for ed25519; 256 / 384 / 521 for ecdsa (default 256); 2048 / 3072 / 4096 for rsa (default 4096)
-- **Name:** default `id_<type>_<date>`, e.g. `id_ed25519_2026-11-24`. It must contain `id_` so the menu treats it as a key, and it can't already exist.
+- **Type:** `[1] ECDSA P-384` (default, recommended: the curve in the NSA's CNSA suite), `[2] ed25519`, `[3] ecdsa` or `[4] rsa`
+- **Length:** fixed at 384 for ECDSA P-384 and 256 for ed25519; for `[3] ecdsa` choose 256 / 384 / 521 (default 256); for rsa 2048 / 3072 / 4096 (default 4096)
+- **Name:** default `id_<type>_<date>`, with the length for ecdsa, e.g. `id_ecdsa384_2026-12-06` or `id_ed25519_2026-12-06`. It must contain `id_` so the menu treats it as a key, and it can't already exist.
 - **Comment:** default `<username>@<computer> <date>`
 
 It then runs `ssh-keygen`, which asks for the passphrase. The new key is added to the key list in `ssh-config-menu` (with a backup first, so `REVERT` works), and the public key is shown and copied to the clipboard ready to paste into a server's `~/.ssh/authorized_keys`. Finally it offers to load the key into ssh-agent and to install it on one of your menu hosts.
@@ -540,9 +540,9 @@ Remove my host line examples and define your own
 
 The easiest way is `ka` in the menu (see "Managing SSH keys" above). By hand:
 
-ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\id_ed25519_oracle_prod -C "your_email@example.com 2026-05-22"
+ssh-keygen -t ecdsa -b 384 -f $env:USERPROFILE\.ssh\id_ecdsa384_oracle_prod -C "your_email@example.com 2026-05-22"
 
-ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\id_ed25519_oracle_drc  -C "your_email@example.com 2026-05-22"
+ssh-keygen -t ecdsa -b 384 -f $env:USERPROFILE\.ssh\id_ecdsa384_oracle_drc  -C "your_email@example.com 2026-05-22"
 
 **Why not use windows built in .ssh\config as per Linux and also available to PowerShell**
 
