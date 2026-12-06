@@ -32,7 +32,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.21
+📡 windows-ssh Quick Connect Menu v0.22
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -146,7 +146,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.21`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.22`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -155,6 +155,7 @@ The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.21`. T
 | `%USERPROFILE%\ssh.ps1` | The script |
 | `%USERPROFILE%\ssh-config-menu` | Your key list and menu entries ([format](#ssh-config-menu)) |
 | `%USERPROFILE%\ssh-config-menu.bak.1` … `.bak.10` | The last 10 versions of `ssh-config-menu`, newest first, made before each change from the menu ([Backups and REVERT](#backups-and-revert)) |
+| `%USERPROFILE%\ssh-config-menu.mldsa-noticed` | Created once, the first time the menu finds ML-DSA key support, so the notice isn't repeated ([When ML-DSA arrives](#when-ml-dsa-arrives)) |
 | `%USERPROFILE%\ssh-config-menu.scp` | The last copy (`c`) and push (`p`) paths used for each host ([Copying files](#copying-files-from-a-host-scp)) |
 | `%USERPROFILE%\.ssh\` | Your keys (or the folder set on the `.ssh = ` line) |
 | `%USERPROFILE%\.ssh\deleted\<date_time>\` | Keys deleted from the key window, moved rather than erased |
@@ -300,8 +301,15 @@ Changes made in Notepad (the "Configure SSH Menu" option) aren't backed up.
 ### Managing SSH keys: `ka` and `kl`
 
 **`ka`: add a key pair.** Asks for:
-- **Type:** `[1] ECDSA P-384` (default, recommended: the curve in the NSA's CNSA suite), `[2] ed25519`, `[3] ecdsa` or `[4] rsa`
-- **Length:** fixed at 384 for ECDSA P-384 and 256 for ed25519; for `[3] ecdsa` choose 256 / 384 / 521 (default 256); for rsa 2048 / 3072 / 4096 (default 4096)
+- **Type:** `[1] ECDSA P-384 (CNSA 1.0)` (the default: P-384 is the curve the NSA's CNSA 1.0 suite specifies; see [Why ECDSA P-384](#why-ecdsa-p-384-cnsa-10)), `[2] ed25519`, `[3] ecdsa`, `[4] rsa`, or `other` to type an `ssh-keygen -t` value yourself:
+  ```
+    Types:  [1] ECDSA P-384 (CNSA 1.0)   [2] ed25519   [3] ecdsa   [4] rsa
+            [5] other
+            (your OpenSSH has no ML-DSA / CNSA 2.0 key types yet)
+    Type     [1]:
+  ```
+  Post-quantum **ML-DSA** keys (CNSA 2.0) are added to this list automatically once your OpenSSH supports them; see [When ML-DSA arrives](#when-ml-dsa-arrives).
+- **Length:** fixed at 384 for ECDSA P-384 and 256 for ed25519; for `[3] ecdsa` choose 256 / 384 / 521 (default 256); for rsa 2048 / 3072 / 4096 (default 4096); ML-DSA types set their own size; for `other` you can type a length or press Enter for none
 - **Name:** default `id_<type>_<date>`, with the length for ecdsa, e.g. `id_ecdsa384_2026-12-06` or `id_ed25519_2026-12-06`. It must contain `id_` so the menu treats it as a key, and it can't already exist.
 - **Comment:** default `<username>@<computer> <date>`
 
@@ -321,6 +329,80 @@ Windows uses the same file names as Linux: the private key has no extension (`id
 | `x` | Close the key window |
 
 You can also open the key window directly with `.\ssh.ps1 keys`.
+
+#### Why ECDSA P-384 (CNSA 1.0)?
+
+`ka` offers **ECDSA P-384** as its first, default option because it's the strongest key type that is both approved by the US National Security Agency (NSA) and usable with SSH today.
+
+**CNSA 1.0 vs 2.0.** The NSA's *Commercial National Security Algorithm Suite* (CNSA) sets which algorithms US national security systems may use:
+
+- **CNSA 1.0** specifies ECDSA on the P-384 curve for signatures, which is what an SSH key is.
+- **CNSA 2.0** (published 2022) replaces it with quantum-resistant algorithms: ML-DSA-87 for signatures and ML-KEM-1024 for key exchange. The NSA policy that sets the rules (CNSSP 15) was updated in 2025 to adopt CNSA 2.0 and deprecate CNSA 1.0.
+
+**Deprecated isn't banned.** The move happens over a timeline, and until each type of system reaches its deadline, CNSA 1.0 remains the requirement. When it announced CNSA 2.0, the NSA said commercial equipment would keep following CNSA 1.0 until the transition set by CNSSP 15. The deadlines most relevant to SSH are:
+
+| System type | Support and prefer CNSA 2.0 | CNSA 2.0 only |
+|---|---|---|
+| Networking equipment | 2026 | 2030 |
+| Operating systems | 2027 | 2033 |
+
+The overall goal is for the transition to be complete by 2035.
+
+**What this means for SSH.** OpenSSH doesn't yet support ML-DSA keys, so there's no CNSA 2.0 key to create. Recent versions already use a hybrid post-quantum key exchange by default, but not the ML-KEM-1024 level that CNSA 2.0 requires. Until that changes, P-384 is the NSA-approved choice for SSH keys. When OpenSSH adds ML-DSA-87 and ML-KEM-1024, the "prefer 2.0" stage applies and it'll be time to switch.
+
+#### When ML-DSA arrives
+
+The menu checks for it for you. `ka` (and the menu at start-up) runs `ssh -Q key`, which lists the key types your installed OpenSSH supports. As soon as a Windows Update brings an ML-DSA key type, it shows up there and:
+
+- **once**, the menu shows a status line such as `🆕 Your OpenSSH (OpenSSH_for_Windows_…) now supports ML-DSA (post-quantum, CNSA 2.0) keys: ka offers them.` (a marker file, `ssh-config-menu.mldsa-noticed`, stops it repeating);
+- **`ka`** lists each ML-DSA type as an extra option, e.g. `[5] ssh-mldsa87… (ML-DSA, CNSA 2.0)`, before `other`.
+
+No change to `ssh.ps1` is needed. Two caveats, as nothing ships ML-DSA SSH keys yet:
+
+- OpenSSH hasn't fixed the type name, so the menu matches anything containing `mldsa` / `ml-dsa` and passes `ssh-keygen -t` its best guess at the short name (the listed name without `ssh-` or `@…`). If `ssh-keygen` rejects that, its error is shown; use `other` and type the `-t` value from OpenSSH's release notes.
+- Your **servers** need ML-DSA support too before such a key can sign in. `i` installs it anyway and its sign-in test tells you whether that server is ready.
+
+The next section shows how to follow OpenSSH for Windows releases yourself.
+
+**Outside the US.** CNSA is only binding on US national security systems. In the UK, the National Cyber Security Centre (NCSC) is the reference, and its post-quantum migration target is also 2035.
+
+ed25519 (`[2]`) remains a perfectly good choice where CNSA compliance isn't a requirement.
+
+Sources: [NSA CNSA 2.0 announcement](https://www.nsa.gov/Press-Room/News-Highlights/Article/Article/3148990/nsa-releases-future-quantum-resistant-qr-algorithm-requirements-for-national-se/) · [NSA CNSA 2.0 FAQ (PDF)](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF) · [CNSA 2.0 guide](https://postquantum.com/cnsa-2-0/complete-guide/) · [Entrust: what is CNSA 2.0](https://www.entrust.com/resources/learn/what-is-cnsa-2-0). Dates and requirements change, so check the NSA's current guidance for anything compliance-critical.
+
+#### Keeping track of OpenSSH for Windows
+
+The `ssh-keygen` (and `ssh`, `scp`, `ssh-add`) this menu uses is **Microsoft's Windows build of OpenSSH**. New key types reach it in three steps:
+
+1. **OpenSSH** adds them first: [release notes](https://www.openssh.com/releasenotes.html).
+2. **Microsoft** ports them to Windows, usually some months later: [Win32-OpenSSH releases](https://github.com/PowerShell/Win32-OpenSSH/releases).
+3. **Windows Update** delivers that build to your PC, often later again. This is the copy installed under Settings → Optional features → OpenSSH Client.
+
+**Check which version you have:**
+
+```
+ssh -V
+```
+
+It prints something like `OpenSSH_for_Windows_9.5p1`. Compare it with the releases page to see what's coming.
+
+**Get notified of new Windows releases (GitHub watch list):**
+
+1. Sign in to GitHub. A free account is enough.
+2. Open https://github.com/PowerShell/Win32-OpenSSH
+3. Click **Watch** near the top right of the page.
+4. Choose **Custom**, tick **Releases**, and click **Apply**.
+
+GitHub then emails you, and shows a notification at https://github.com/notifications, whenever Microsoft publishes a new release. Choosing Custom → Releases means you aren't sent every issue and discussion on the repository. To stop, click **Watch** again and choose **Participating and @mentions**.
+
+**Without a GitHub account:**
+
+- Add the releases feed to any RSS/Atom reader (including Outlook's RSS Feeds folder): https://github.com/PowerShell/Win32-OpenSSH/releases.atom
+- For upstream OpenSSH releases, join the low-traffic announcements mailing list: https://lists.mindrot.org/mailman/listinfo/openssh-unix-announce
+
+Microsoft's general documentation for OpenSSH on Windows is at https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_overview. It's useful background but doesn't track versions.
+
+Installing a newer release from GitHub ahead of Windows Update normally needs administrator rights, so on a locked-down PC you'll usually wait for Windows Update.
 
 ### Installing a public key on a host
 
