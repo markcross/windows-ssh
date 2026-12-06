@@ -266,6 +266,8 @@ Save? (y/N): y
 
 **Moving** only reorders host lines. Key lines, comments and blank lines in `ssh-config-menu` stay where they are.
 
+**Checks:** `#` isn't allowed in any field, the folder can't contain spaces, and you get a warning if the key file isn't in your `.ssh` folder.
+
 #### Separator lines
 
 Give an entry an alias starting with `-----` to draw a line across the menu, e.g. to group your hosts. Only the alias is asked for; the other fields are filled with `-`. The line is as wide as the longest entry, and anything after the dashes is kept as a label:
@@ -279,8 +281,6 @@ Give an entry an alias starting with `-----` to draw a line across the menu, e.g
 ```
 
 In `ssh-config-menu` these are lines like `-----#-#-#-` or `----- Production#-#-#-`. A separator keeps its number, so you can edit, move or delete it like any entry (`1e`, `1<`, `1d`). Choosing it, or using `c`, `p` or `i` on it, just says it's a separator. Separators aren't offered as hosts when installing a key.
-
-**Checks:** `#` isn't allowed in any field, the folder can't contain spaces, and you get a warning if the key file isn't in your `.ssh` folder.
 
 #### Backups and REVERT
 
