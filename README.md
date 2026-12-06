@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.34
+📡 windows-ssh Quick Connect Menu v0.35
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -152,7 +152,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.34`, and so does the second line of `ssh.ps1` itself (`# v0.34`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.35`, and so does the second line of `ssh.ps1` itself (`# v0.35`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -759,14 +759,14 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.34`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.35`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
 **From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
 
 ```
-🆕 windows-ssh v0.35 is available (you have v0.34).
+🆕 windows-ssh v0.36 is available (you have v0.35).
    What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
    Your ssh-config-menu, backups and scp history aren't touched.
 
