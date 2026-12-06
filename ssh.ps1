@@ -6,7 +6,7 @@
 
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
-$Version = "0.20"
+$Version = "0.21"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -432,18 +432,23 @@ function Get-KeyFiles {
 function New-KeyPair {
     Write-Host "`n🔑 Create a new key pair  (press Enter to accept the value shown)" -ForegroundColor Cyan
 
-    Write-Host "  Types: [1] ed25519 (recommended)   [2] ecdsa   [3] rsa"
+    # [1] is ECDSA on the NIST P-384 curve, the curve the NSA's CNSA suite
+    # recommends; it's ecdsa with a fixed length of 384.
+    Write-Host "  Types:  [1] ECDSA P-384 (recommended)   [2] ed25519   [3] ecdsa   [4] rsa"
+    $bits = ""
     while ($true) {
         $answer = (Read-Host "  Type     [1]").Trim()
-        if ($answer -eq "" -or $answer -eq "1" -or $answer -eq "ed25519") { $type = "ed25519"; break }
-        if ($answer -eq "2" -or $answer -eq "ecdsa") { $type = "ecdsa"; break }
-        if ($answer -eq "3" -or $answer -eq "rsa") { $type = "rsa"; break }
-        Write-Host "    ❌ Enter 1, 2 or 3." -ForegroundColor Red
+        if ($answer -eq "" -or $answer -eq "1" -or $answer -match '^(?i)(p-?384|ecdsa-?384)$') { $type = "ecdsa"; $bits = "384"; break }
+        if ($answer -eq "2" -or $answer -eq "ed25519") { $type = "ed25519"; break }
+        if ($answer -eq "3" -or $answer -eq "ecdsa") { $type = "ecdsa"; break }
+        if ($answer -eq "4" -or $answer -eq "rsa") { $type = "rsa"; break }
+        Write-Host "    ❌ Enter 1, 2, 3 or 4." -ForegroundColor Red
     }
 
-    $bits = ""
     if ($type -eq "ed25519") {
         Write-Host "  Length   256 (fixed for ed25519)"
+    } elseif ($bits) {
+        Write-Host "  Length   384 (P-384)"
     } else {
         if ($type -eq "ecdsa") { $allowed = @("256", "384", "521"); $default = "256" }
         else                   { $allowed = @("2048", "3072", "4096"); $default = "4096" }
@@ -456,7 +461,9 @@ function New-KeyPair {
     }
 
     $today = Get-Today
-    $defaultName = "id_$($type)_$today"
+    # ecdsa names include the length, e.g. id_ecdsa384_2026-12-06
+    $sizeTag = if ($type -eq "ecdsa") { $bits } else { "" }
+    $defaultName = "id_$($type)$($sizeTag)_$today"
     while ($true) {
         $name = (Read-Host "  Name     [$defaultName]").Trim()
         if ($name -eq "") { $name = $defaultName }
@@ -1137,7 +1144,7 @@ do {
     $hostCount = $menuItems.Count
     $configIndex = $hostCount  # Configure comes straight after the hosts (x exits)
 
-    Write-Host "`n📡 SSH Quick Connect Menu v$Version" -ForegroundColor Cyan
+    Write-Host "`n📡 windows-ssh Quick Connect Menu v$Version" -ForegroundColor Cyan
     if ($menuItems.Count -eq 0) {
         Write-Host "⚠️ No host entries found in $ConfigFile" -ForegroundColor Yellow
         Write-Host "   Expected lines like: Alias#Host#Username#Keyname[#Folder]  (0+ adds one)" -ForegroundColor Yellow
