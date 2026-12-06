@@ -462,6 +462,27 @@ function Get-KeyFiles {
     return $keys
 }
 
+# -a for ssh-keygen: rounds of key derivation (bcrypt) protecting a key's
+# passphrase in the key file. Works for every key type; ssh-keygen's own
+# default is 16. Higher is slower to brute-force a stolen key file, and
+# slower to unlock (each ssh-add / connect with the passphrase).
+$DefaultKdfRounds = 100
+
+function Read-KdfRounds {
+    Write-Host "    Passphrase protection rounds (-a). More rounds: harder to crack a stolen key file, slower to unlock. ssh-keygen's default is 16." -ForegroundColor DarkGray
+    while ($true) {
+        $answer = (Read-Host "  Rounds   [$DefaultKdfRounds]").Trim()
+        if ($answer -eq "") { return "$DefaultKdfRounds" }
+        if ($answer -match '^\d+$' -and [int]$answer -ge 1 -and [int]$answer -le 10000) {
+            if ([int]$answer -gt 500) {
+                Write-Host "    ⚠️ $answer rounds can make every unlock take several seconds or more." -ForegroundColor Yellow
+            }
+            return $answer
+        }
+        Write-Host "    ❌ A whole number from 1 to 10000 (or Enter for $DefaultKdfRounds)." -ForegroundColor Red
+    }
+}
+
 function New-KeyPair {
     Write-Host "`n🔑 Create a new key pair  (press Enter to accept the value shown)" -ForegroundColor Cyan
 
@@ -607,13 +628,12 @@ function New-KeyPair {
     $defaultComment = "$env:USERNAME@$env:COMPUTERNAME $today"
     $comment = (Read-Host "  Comment  [$defaultComment]").Trim()
     if ($comment -eq "") { $comment = $defaultComment }
+    $rounds = Read-KdfRounds
 
     $path = "$sshDir\$name"
-    # -a 100: 100 rounds of key derivation protecting the passphrase (the
-    # default is 16), so a stolen key file is much slower to brute-force.
     $kgArgs = @("-t", $type)
     if ($bits) { $kgArgs += @("-b", $bits) }
-    $kgArgs += @("-a", "100", "-f", $path, "-C", $comment)
+    $kgArgs += @("-a", $rounds, "-f", $path, "-C", $comment)
 
     $shown = ($kgArgs | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
     Write-Host "`n  Running: ssh-keygen $shown" -ForegroundColor DarkGray
@@ -707,14 +727,15 @@ function Set-KeyPassphrase {
     Write-Host "   gets a copy of the file can use the key."
     Write-Host "   Older-format keys (BEGIN RSA PRIVATE KEY) are saved in the newer OpenSSH"
     Write-Host "   format; they work the same with ssh." -ForegroundColor DarkGray
+    $rounds = Read-KdfRounds
     if (-not (Confirm-YesNo "Continue? (y/N)")) {
         Set-Status "Passphrase change cancelled." DarkGray
         return
     }
     Write-Host ""
     # ssh-keygen reads the passphrases itself, so they never pass through PowerShell.
-    # -a 100 keeps the stronger passphrase protection ka gives new keys
-    & ssh-keygen -p -a 100 -f $key.Private
+    # -a sets the passphrase protection rounds for the re-saved key file
+    & ssh-keygen -p -a $rounds -f $key.Private
     if ($LASTEXITCODE -ne 0) {
         Write-Host "`nPress Enter to continue..."
         [void](Read-Host)
