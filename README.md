@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.22
+📡 windows-ssh Quick Connect Menu v0.24
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -148,7 +148,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.22`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.24`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -354,14 +354,14 @@ The overall goal is for the transition to be complete by 2035.
 
 #### When ML-DSA arrives
 
-The menu checks for it for you. `ka` (and the menu at start-up) runs `ssh -Q key`, which lists the key types your installed OpenSSH supports. As soon as a Windows Update brings an ML-DSA key type, it shows up there and:
+The menu checks for it for you. `ka` (and the menu at start-up) runs `ssh -Q key-plain` (or `ssh -Q key` on older builds), which lists the key types your installed OpenSSH supports. Certificate variants (`…-cert-v01@openssh.com`) are ignored, since they can't be generated. As soon as a Windows Update brings an ML-DSA key type, it shows up there and:
 
 - **once**, the menu shows a status line such as `🆕 Your OpenSSH (OpenSSH_for_Windows_…) now supports ML-DSA (post-quantum, CNSA 2.0) keys: ka offers them.` (a marker file, `ssh-config-menu.mldsa-noticed`, stops it repeating);
 - **`ka`** lists each ML-DSA type as an extra option, e.g. `[5] ssh-mldsa87… (ML-DSA, CNSA 2.0)`, before `other`.
 
 No change to `ssh.ps1` is needed. Two caveats, as nothing ships ML-DSA SSH keys yet:
 
-- OpenSSH hasn't fixed the type name, so the menu matches anything containing `mldsa` / `ml-dsa` and passes `ssh-keygen -t` its best guess at the short name (the listed name without `ssh-` or `@…`). If `ssh-keygen` rejects that, its error is shown; use `other` and type the `-t` value from OpenSSH's release notes.
+- OpenSSH hasn't fixed the type name, so the menu matches anything containing `mldsa` / `ml-dsa` and passes `ssh-keygen -t` its best guess at the short name (the listed name without `ssh-` or `@…`). If `ssh-keygen` rejects that, the menu pauses so you can read its error; then use `other` and type the `-t` value from OpenSSH's release notes.
 - Your **servers** need ML-DSA support too before such a key can sign in. `i` installs it anyway and its sign-in test tells you whether that server is ready.
 
 The next section shows how to follow OpenSSH for Windows releases yourself.
@@ -685,7 +685,7 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.22`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.24`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
