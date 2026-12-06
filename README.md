@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.35
+📡 windows-ssh Quick Connect Menu v0.36
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -45,7 +45,8 @@ Then brings up the following:
 After a number:  e edit   + insert above   - insert below   d delete
                   < up   > down   , top   . bottom
                   c copy from host   p push to host   i install a key on this host
-On its own:       x exit   REVERT undo last change   ka add key   kl list keys   kw key watch   update
+On its own:       x exit   REVERT undo last change   update
+                  ka add key   kl list keys   kw key watch   kc check servers
 
 Enter the number of your choice:
 ```
@@ -74,6 +75,7 @@ Enter the number of your choice:
 | `ka` | Create a new key pair | [Managing SSH keys](#managing-ssh-keys-ka-and-kl) |
 | `kl` | Open the key list in a new window | [Managing SSH keys](#managing-ssh-keys-ka-and-kl) |
 | `kw` | Key watch: check for new OpenSSH releases and key types since your last check | [Key watch](#key-watch-kw) |
+| `kc` | Check all servers: which key types each accepts, and where a stronger key could be used. Report opens in Notepad | [Server check](#server-check-kc) |
 | `update` | Check GitHub for a newer version now, and offer to install it (standard install only) | [Updating](#updating) |
 | `x` | Exit | |
 
@@ -152,7 +154,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.35`, and so does the second line of `ssh.ps1` itself (`# v0.35`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.36`, and so does the second line of `ssh.ps1` itself (`# v0.36`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -164,6 +166,7 @@ The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.35`, a
 | `%USERPROFILE%\ssh-config-menu` | Your key list and menu entries ([format](#ssh-config-menu)) |
 | `%USERPROFILE%\ssh-config-menu.bak.1` … `.bak.10` | The last 10 versions of `ssh-config-menu`, newest first, made before each change from the menu ([Backups and REVERT](#backups-and-revert)) |
 | `%USERPROFILE%\ssh-config-menu.mldsa-noticed` | Created once, the first time the menu finds post-quantum key types, so the notice isn't repeated ([When ML-DSA arrives](#when-ml-dsa-arrives)) |
+| `%TEMP%\windows-ssh-server-check.txt` | The latest `kc` server check report, replaced each time ([Server check](#server-check-kc)) |
 | `%USERPROFILE%\ssh-config-menu.watch` | The baseline for `kw` (key watch): what was installed and released when you last saved a check ([Key watch](#key-watch-kw)) |
 | `%USERPROFILE%\ssh-config-menu.scp` | The last copy (`c`) and push (`p`) paths used for each host ([Copying files](#copying-files-from-a-host-scp)) |
 | `%USERPROFILE%\.ssh\` | Your keys (or the folder set on the `.ssh = ` line) |
@@ -480,6 +483,50 @@ Microsoft's general documentation for OpenSSH on Windows is at https://learn.mic
 
 Installing a newer release from GitHub ahead of Windows Update normally needs administrator rights, so on a locked-down PC you'll usually wait for Windows Update.
 
+#### Server check (`kc`)
+
+`kc` checks every server in your menu and writes a report to `%TEMP%\windows-ssh-server-check.txt`, which opens in Notepad:
+
+```
+windows-ssh server check — 2026-12-08 14:10 — OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2
+Recommended key types, strongest first: ecdsa-sha2-nistp384
+
+[0] mark@bluebottle (bluebottle)
+    Your key            ecdsa-sha2-nistp256  (id_ecdsa_2024-04-17)
+    Server accepts      ssh-ed25519, ecdsa-sha2-nistp256, ecdsa-sha2-nistp384, rsa-sha2-512, rsa-sha2-256
+    → UPGRADE POSSIBLE: ecdsa-sha2-nistp384 (P-384, CNSA 1.0). Create it with ka, then install it with 0i.
+    Key exchange used   curve25519-sha256
+    Server also offers  sntrup761x25519-sha512@openssh.com (post-quantum: your OpenSSH can't use it yet)
+
+[2] mark@192.168.165.10 (JumpBox)
+    ⚠️ couldn't connect (timed out)
+
+Summary: 5 checked · 2 can upgrade · 1 already recommended · 1 can't tell · 1 couldn't check
+```
+
+For each host it runs `ssh -vv -o BatchMode=yes -o ConnectTimeout=5 … exit`. `BatchMode` means it never asks for a password or passphrase. The information it needs is exchanged *before* login, so it's there even if the login itself fails. Separator lines are skipped.
+
+| Report line | Comes from |
+|---|---|
+| Your key | the first word of the entry's `.pub` file, e.g. `ecdsa-sha2-nistp256` |
+| Server accepts | the `server-sig-algs` list the server sends: the key types it accepts for logging in |
+| UPGRADE POSSIBLE / ✅ | the strongest **recommended** type that both your OpenSSH and the server support, compared with your key |
+| Key exchange used | `kex: algorithm:`, i.e. how this connection's encryption was agreed |
+| Server also offers | any post-quantum key exchange (`mlkem…`, `sntrup…`) in the server's list, and whether your OpenSSH can use it |
+
+**Recommended key types**, strongest first:
+1. plain ML-DSA-87 (CNSA 2.0), once your OpenSSH can create it;
+2. ECDSA P-384 (CNSA 1.0).
+
+The report lists them at the top. If the server also accepts post-quantum key types, they're listed on their own line.
+
+**When it can't tell:**
+- **Older servers** don't send `server-sig-algs`, so the report says it can't tell which key types they accept. The key exchange part still works.
+- **A server you've never connected to** can't be checked: `BatchMode` won't accept a new host key. Connect to it once from the menu and accept its key, then run `kc` again.
+- **A host that's down** shows "couldn't connect" after at most 5 seconds.
+
+The report shows what each server *offers*, not what its administrator could switch on. To act on an upgrade, create the key with `ka`, then install it on that entry's host with `<n>i`, which also offers to switch the entry to the new key.
+
 ### Installing a public key on a host
 
 There are three ways in:
@@ -759,14 +806,14 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.35`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.36`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
 **From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
 
 ```
-🆕 windows-ssh v0.36 is available (you have v0.35).
+🆕 windows-ssh v0.37 is available (you have v0.36).
    What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
    Your ssh-config-menu, backups and scp history aren't touched.
 
@@ -829,3 +876,4 @@ The version shown in the menu title, with what changed in it.
 - v0.27 kw key watch: snapshot of OpenSSH releases and key types, showing changes
 - v0.28 kw shows where the OpenSSH release notes mention post-quantum keys
 - v0.30 Self-update from GitHub (standard install only), with the README shown afterwards
+- v0.36 kc checks every server and reports where a stronger key can be used
