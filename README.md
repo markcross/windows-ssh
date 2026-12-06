@@ -773,7 +773,7 @@ You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run
 Update now? (y/N):
 ```
 
-- **`y`:** it downloads the new `ssh.ps1` to a temporary file and checks it really is this script, with a version line. It then saves your current copy as `ssh.ps1.previous`, puts the new one in place and unblocks it. Start `.\ssh.ps1` again to use it.
+- **`y`:** it downloads the new `ssh.ps1` to a temporary file and checks it really is this script, with a version line. It then saves your current copy as `ssh.ps1.previous`, puts the new one in place and unblocks it. Next it downloads the latest README to `%TEMP%\windows-ssh-README.md` and shows it page by page with `more` (Space = next page, `Q` = quit), so you can see what's changed. The console may show emoji in it as odd characters. Then start `.\ssh.ps1` again to use the new version.
 - **`n`:** the menu starts as normal, and you aren't asked again until the next day.
 - **`update`,** typed in the menu, checks straight away at any time.
 - **Only the standard install is updated.** A copy run from anywhere else is never checked or replaced; `update` just says so.

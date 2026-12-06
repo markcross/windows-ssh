@@ -1523,6 +1523,7 @@ function Send-ToHost {
 # Checked at start-up at most once a day (5 second timeout), or straight away
 # with "update". A copy run from anywhere else is never checked or replaced.
 $UpdateUrl = "https://raw.githubusercontent.com/markcross/windows-ssh/main/ssh.ps1"
+$ReadmeUrl = "https://raw.githubusercontent.com/markcross/windows-ssh/main/README.md"
 $UpdateCheckFile = "$ConfigFile.update-check"
 $StandardScriptPath = "$env:USERPROFILE\ssh.ps1"
 
@@ -1614,8 +1615,24 @@ function Invoke-UpdateCheck {
         return $false
     }
     Write-Host "`n✅ Updated to v$($found.Newer). The previous version is saved as ssh.ps1.previous." -ForegroundColor Green
-    Write-Host "   Start the menu again to use it:  .\ssh.ps1"
+    Show-LatestReadme
+    Write-Host "`n   Start the menu again to use it:  .\ssh.ps1"
     return $true
+}
+
+# After an update: fetch the README to the temp folder and page through it
+# with more (Space = next page, Q = quit). Read as UTF-8, which it is.
+function Show-LatestReadme {
+    $readme = "$env:TEMP\windows-ssh-README.md"
+    try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri $ReadmeUrl -OutFile $readme -ErrorAction Stop
+    } catch {
+        Write-Host "   (Couldn't download the README: $($_.Exception.Message))" -ForegroundColor Yellow
+        return
+    }
+    Write-Host "`n📖 The latest README follows (saved as $readme)." -ForegroundColor Cyan
+    Read-Host "   Space = next page, Q = quit. Press Enter to start" | Out-Null
+    Get-Content -LiteralPath $readme -Encoding UTF8 | more
 }
 
 # --- Main menu loop ---
