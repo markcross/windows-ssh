@@ -489,8 +489,18 @@ function New-KeyPair {
         if ($k) {
             $opts += @{ Name = $t; T = $k.T; B = $k.B; Len = $k.Len; File = $k.File; Note = $k.Note; Warn = [bool]$k.Warn }
         } else {
-            if ($t -match '(?i)ml-?dsa') {
-                $note = if ($t -match '87') { "Post-quantum ML-DSA (CNSA 2.0)" } else { "Post-quantum ML-DSA" }
+            if ($t -match '(?i)ml-?dsa-?(\d+)?') {
+                # e.g. ssh-mldsa87@openssh.com, or a hybrid such as mldsa44-ed25519
+                # (ML-DSA plus a classical algorithm: safe if either holds).
+                # Only plain ML-DSA-87 is CNSA 2.0.
+                $level = if ($Matches[1]) { "ML-DSA-$($Matches[1])" } else { "ML-DSA" }
+                if ($t -match '(?i)(ed25519|ed448|ecdsa|nistp\d+|rsa)') {
+                    $note = "Post-quantum hybrid: $level + $($Matches[1]) (not CNSA 2.0)"
+                } elseif ($level -eq "ML-DSA-87") {
+                    $note = "Post-quantum ML-DSA-87 (CNSA 2.0)"
+                } else {
+                    $note = "Post-quantum $level"
+                }
             } else {
                 $note = "New key type in your OpenSSH"
             }
@@ -599,11 +609,14 @@ function New-KeyPair {
     if ($comment -eq "") { $comment = $defaultComment }
 
     $path = "$sshDir\$name"
+    # -a 100: 100 rounds of key derivation protecting the passphrase (the
+    # default is 16), so a stolen key file is much slower to brute-force.
     $kgArgs = @("-t", $type)
     if ($bits) { $kgArgs += @("-b", $bits) }
-    $kgArgs += @("-f", $path, "-C", $comment)
+    $kgArgs += @("-a", "100", "-f", $path, "-C", $comment)
 
-    Write-Host "`n  Running: ssh-keygen $($kgArgs -join ' ')" -ForegroundColor DarkGray
+    $shown = ($kgArgs | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
+    Write-Host "`n  Running: ssh-keygen $shown" -ForegroundColor DarkGray
     Write-Host "  ssh-keygen will now ask for a passphrase (Enter twice for none).`n"
     & ssh-keygen @kgArgs
 
@@ -700,7 +713,8 @@ function Set-KeyPassphrase {
     }
     Write-Host ""
     # ssh-keygen reads the passphrases itself, so they never pass through PowerShell.
-    & ssh-keygen -p -f $key.Private
+    # -a 100 keeps the stronger passphrase protection ka gives new keys
+    & ssh-keygen -p -a 100 -f $key.Private
     if ($LASTEXITCODE -ne 0) {
         Write-Host "`nPress Enter to continue..."
         [void](Read-Host)

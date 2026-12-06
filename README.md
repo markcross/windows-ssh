@@ -327,7 +327,7 @@ Changes made in Notepad (the "Configure SSH Menu" option) aren't backed up.
 - **Name:** default `id_<type>_<date>`, e.g. `id_ecdsa384_2026-12-06`, `id_ed25519_2026-12-06` or `id_rsa4096_2026-12-06`. It must contain `id_` so the menu treats it as a key, and it can't already exist.
 - **Comment:** default `<username>@<computer> <date>`
 
-It then runs `ssh-keygen`, which asks for the passphrase. The new key is added to the key list in `ssh-config-menu` (with a backup first, so `REVERT` works), and the public key is shown and copied to the clipboard ready to paste into a server's `~/.ssh/authorized_keys`. Finally it offers to load the key into ssh-agent and to install it on one of your menu hosts.
+It then runs `ssh-keygen` with `-a 100`, e.g. `ssh-keygen -t ecdsa -b 384 -a 100 -f C:\Users\you\.ssh\id_ecdsa384_2026-12-06 -C "you@PC123 2026-12-06"`, which asks for the passphrase. `-a 100` protects the passphrase with 100 rounds of key derivation instead of the default 16, so a stolen key file is much slower to brute-force; unlocking the key takes a moment longer. The new key is added to the key list in `ssh-config-menu` (with a backup first, so `REVERT` works), and the public key is shown and copied to the clipboard ready to paste into a server's `~/.ssh/authorized_keys`. Finally it offers to load the key into ssh-agent and to install it on one of your menu hosts.
 
 Windows uses the same file names as Linux: the private key has no extension (`id_ed25519_work`) and the public key ends in `.pub` (`id_ed25519_work.pub`).
 
@@ -336,7 +336,7 @@ Windows uses the same file names as Linux: the private key has no extension (`id
 | Type | Does |
 |---|---|
 | `0e` | Edit key 0's comment (`ssh-keygen -c`; it may ask for the passphrase). Only works for keys in the newer OpenSSH format; very old RSA keys don't store a comment (changing the passphrase with `p` converts them, after which `e` works). |
-| `0p` | Change key 0's passphrase with `ssh-keygen -p`. It asks for the current passphrase (just Enter if the key has none, e.g. an AWS `.pem`), then the new one twice; Enter twice removes the passphrase. The passphrases go straight to `ssh-keygen`, never through the script. A wrong old passphrase leaves the file untouched. If the key is loaded in ssh-agent, the loaded copy keeps working; the next `.\ssh.ps1 add` asks for the new passphrase. Older-format keys (`BEGIN RSA PRIVATE KEY`) are saved in the newer OpenSSH format, which works the same with ssh. No backup copy is kept, because it would still open with the old passphrase. |
+| `0p` | Change key 0's passphrase with `ssh-keygen -p -a 100` (keeping the stronger passphrase protection `ka` uses). It asks for the current passphrase (just Enter if the key has none, e.g. an AWS `.pem`), then the new one twice; Enter twice removes the passphrase. The passphrases go straight to `ssh-keygen`, never through the script. A wrong old passphrase leaves the file untouched. If the key is loaded in ssh-agent, the loaded copy keeps working; the next `.\ssh.ps1 add` asks for the new passphrase. Older-format keys (`BEGIN RSA PRIVATE KEY`) are saved in the newer OpenSSH format, which works the same with ssh. No backup copy is kept, because it would still open with the old passphrase. |
 | `0d` | Delete key 0. It shows which menu entries use it, then you must type `YES` in capitals. The key files are **moved** to `.ssh\deleted\<date_time>\` rather than erased, the key is removed from ssh-agent, and its line is removed from the key list in `ssh-config-menu`. |
 | `0i` | Install key 0 on one of your menu hosts (see below) |
 | `ka` | Add a key pair, as above |
@@ -369,7 +369,12 @@ The overall goal is for the transition to be complete by 2035.
 The menu checks for it for you. `ka` (and the menu at start-up) runs `ssh -Q key-plain` (or `ssh -Q key` on older builds), which lists the key types your installed OpenSSH supports. Certificate variants (`…-cert-v01@openssh.com`) are ignored, since they can't be generated. As soon as a Windows Update brings an ML-DSA key type, it shows up there and:
 
 - **once**, the menu shows a status line such as `🆕 Your OpenSSH (OpenSSH_for_Windows_…) now supports ML-DSA (post-quantum, CNSA 2.0) keys: ka offers them.` (a marker file, `ssh-config-menu.mldsa-noticed`, stops it repeating);
-- **`ka`** lists each ML-DSA type as an extra option, e.g. `[10] ssh-mldsa87@openssh.com: Post-quantum ML-DSA (CNSA 2.0)`, before `other`, and the "no ML-DSA yet" note disappears.
+- **`ka`** lists each ML-DSA type as an extra option before `other`, and the "no ML-DSA yet" note disappears. Each gets a label from its name, for example:
+  ```
+      [10] ssh-mldsa87@openssh.com: Post-quantum ML-DSA-87 (CNSA 2.0)
+      [11] mldsa44-ed25519: Post-quantum hybrid: ML-DSA-44 + ed25519 (not CNSA 2.0)
+  ```
+  A **hybrid** combines ML-DSA with a classical algorithm, so the key stays safe if either one is broken. Only plain ML-DSA-87 meets CNSA 2.0. Picking `[11]` runs `ssh-keygen -t mldsa44-ed25519 -a 100 -f … -C "…"`.
 
 No change to `ssh.ps1` is needed. Two caveats, as nothing ships ML-DSA SSH keys yet:
 
