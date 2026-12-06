@@ -6,7 +6,7 @@
 
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
-$Version = "0.26"
+$Version = "0.27"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -950,6 +950,162 @@ function Install-ChosenKeyOnHost {
     Install-PublicKey $keys[$pick] $entry $index
 }
 
+# --- Key watch (kw): snapshot what OpenSSH offers and has released, and
+# show what changed since the last saved snapshot ---
+# Runs only when asked, as it goes to the network. It checks your installed
+# OpenSSH (ssh -V, key types, post-quantum key exchange), Microsoft's latest
+# Win32-OpenSSH release on GitHub, and OpenSSH's release notes. The baseline
+# is saved in ssh-config-menu.watch as Field=value lines.
+$WatchFile = "$ConfigFile.watch"
+$WatchFields = @("Installed", "KeyTypes", "PQKex", "MSRelease", "MSPublished", "OpenSSHLatest", "OpenSSHNotesPQ")
+$WatchLabels = @{
+    Installed       = "Installed OpenSSH"
+    KeyTypes        = "Your key types"
+    PQKex           = "PQ key exchange"
+    MSRelease       = "Microsoft release"
+    MSPublished     = "  published"
+    OpenSSHLatest   = "OpenSSH (upstream)"
+    OpenSSHNotesPQ  = "Notes mention PQ keys"
+}
+
+function Read-WatchSnapshot {
+    if (-not (Test-Path -LiteralPath $WatchFile)) { return $null }
+    $snap = @{}
+    foreach ($l in @(Get-Content -LiteralPath $WatchFile)) {
+        $i = $l.IndexOf('=')
+        if ($i -gt 0) { $snap[$l.Substring(0, $i)] = $l.Substring($i + 1) }
+    }
+    return $snap
+}
+
+function Save-WatchSnapshot {
+    param($old, $now)
+    $lines = @("Checked=$(Get-Date -Format 'yyyy-MM-dd HH:mm')")
+    foreach ($f in $WatchFields) {
+        # A value that couldn't be checked this time keeps its previous one.
+        $v = $now[$f]
+        if ($null -eq $v -and $old) { $v = $old[$f] }
+        if ($null -ne $v) { $lines += "$f=$v" }
+    }
+    Set-Content -LiteralPath $WatchFile -Value $lines
+}
+
+# "OpenSSH_for_Windows_9.5p1" or "v9.8.3.0p2-Preview" -> 905 / 908, for comparing.
+function Get-MajorMinor {
+    param($text)
+    if ("$text" -match '(\d+)\.(\d+)') { return ([int]$Matches[1] * 100 + [int]$Matches[2]) }
+    return -1
+}
+
+function Get-WatchCurrent {
+    $now = @{}
+    $errors = @()
+    try { $now.Installed = "$(@(& ssh -V 2>&1) | Select-Object -First 1)" } catch { $now.Installed = $null }
+    $now.KeyTypes = (@(Get-PlainKeyTypes) -join ' ')
+    $kex = @(Get-PQKexAlgorithms)
+    $now.PQKex = if ($kex.Count -gt 0) { $kex -join ' ' } else { "none" }
+
+    # Microsoft's latest Win32-OpenSSH release (GitHub's public API, no account needed).
+    $now.MSRelease = $null
+    $now.MSPublished = $null
+    try {
+        $rel = Invoke-RestMethod -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop `
+            -Uri "https://api.github.com/repos/PowerShell/Win32-OpenSSH/releases/latest"
+        $now.MSRelease = "$($rel.tag_name)"
+        if ($rel.published_at -is [datetime]) { $now.MSPublished = $rel.published_at.ToString('yyyy-MM-dd') }
+        elseif ("$($rel.published_at)" -match '^\d{4}-\d{2}-\d{2}') { $now.MSPublished = $Matches[0] }
+    } catch {
+        $errors += "api.github.com ($($_.Exception.Message))"
+    }
+
+    # OpenSSH's own release notes: newest version, and whether post-quantum
+    # signature keys (ML-DSA, SLH-DSA) are mentioned yet.
+    $now.OpenSSHLatest = $null
+    $now.OpenSSHNotesPQ = $null
+    try {
+        $notes = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop `
+            -Uri "https://www.openssh.com/releasenotes.html").Content
+        if ($notes -match 'OpenSSH (\d+\.\d+(p\d+)?)') { $now.OpenSSHLatest = $Matches[1] }
+        $now.OpenSSHNotesPQ = if ($notes -match '(?i)(ml-?dsa|slh-?dsa)') { "yes" } else { "no" }
+    } catch {
+        $errors += "www.openssh.com ($($_.Exception.Message))"
+    }
+    return @{ Values = $now; Errors = $errors }
+}
+
+function Show-KeyWatch {
+    Write-Host "`n🔭 Key watch: checking your OpenSSH and what has been released..." -ForegroundColor Cyan
+    $old = Read-WatchSnapshot
+    $cur = Get-WatchCurrent
+    $now = $cur.Values
+
+    if ($old) { Write-Host "   Compared with the baseline saved $($old.Checked)`n" }
+    else { Write-Host "   No baseline yet: save this check and later runs show what changed.`n" }
+
+    $changes = 0
+    foreach ($f in $WatchFields) {
+        $label = "{0,-22}" -f $WatchLabels[$f]
+        $new = $now[$f]
+        $prev = if ($old) { $old[$f] } else { $null }
+        if ($null -eq $new) {
+            $was = if ($prev) { " (last: $prev)" } else { "" }
+            Write-Host "   $label couldn't check$was" -ForegroundColor Yellow
+            continue
+        }
+        if ($f -eq "KeyTypes") {
+            # Show which types came or went rather than the whole list.
+            $newList = @("$new" -split ' ' | Where-Object { $_ })
+            $text = "$($newList.Count) types"
+            if ($null -ne $prev -and $prev -ne $new) {
+                $prevList = @("$prev" -split ' ' | Where-Object { $_ })
+                $added = @($newList | Where-Object { $prevList -notcontains $_ })
+                $removed = @($prevList | Where-Object { $newList -notcontains $_ })
+                $changes++
+                Write-Host "   $label $text   🆕" -ForegroundColor Green
+                foreach ($a in $added) { Write-Host "      + $a" -ForegroundColor Green }
+                foreach ($r in $removed) { Write-Host "      - $r" -ForegroundColor Yellow }
+            } else {
+                $pq = @($newList | Where-Object { $_ -match $PQKeyPattern })
+                $suffix = if ($pq.Count -gt 0) { " (post-quantum: $($pq -join ', '))" } else { " (no post-quantum signature keys yet)" }
+                $text += $suffix
+                Write-Host "   $label $text"
+            }
+            continue
+        }
+        if ($null -ne $prev -and $prev -ne $new) {
+            $changes++
+            Write-Host "   $label $prev → $new   🆕" -ForegroundColor Green
+        } else {
+            Write-Host "   $label $new"
+        }
+    }
+
+    # Is Microsoft (or OpenSSH) ahead of what's installed?
+    $inst = Get-MajorMinor $now.Installed
+    $ms = Get-MajorMinor $now.MSRelease
+    $up = Get-MajorMinor $now.OpenSSHLatest
+    if ($inst -gt 0 -and $ms -gt $inst) {
+        Write-Host "`n   Microsoft has released a newer OpenSSH than yours; Windows Update usually delivers it later." -ForegroundColor DarkGray
+    }
+    if ($inst -gt 0 -and $up -gt $inst) {
+        Write-Host "   OpenSSH itself is further ahead again; new features reach Microsoft's build after that." -ForegroundColor DarkGray
+    }
+    foreach ($e in $cur.Errors) {
+        Write-Host "   ⚠️ Couldn't reach $e" -ForegroundColor Yellow
+    }
+
+    $prompt = if ($old) { "Save this as the new baseline? (y/N)" } else { "Save this as your baseline? (y/N)" }
+    if (Confirm-YesNo $prompt) {
+        Save-WatchSnapshot $old $now
+        $saved = " Baseline saved."
+    } else {
+        $saved = ""
+    }
+    if (-not $old) { Set-Status "🔭 Key watch: first check done.$saved" Cyan }
+    elseif ($changes -gt 0) { Set-Status "🔭 Key watch: $changes change(s) since $($old.Checked).$saved" Green }
+    else { Set-Status "🔭 Key watch: nothing changed since $($old.Checked).$saved" DarkGray }
+}
+
 # The key window (`ssh.ps1 keys`, opened by kl)
 function Show-KeyManager {
     Show-MLDSANoticeOnce
@@ -979,7 +1135,7 @@ function Show-KeyManager {
             if ($flags.Count -gt 0) { Write-Host ("      {0}" -f ($flags -join ' · ')) -ForegroundColor DarkGray }
         }
         Write-Host "`nAfter a number:  e edit comment   p passphrase   d delete   i install on a host" -ForegroundColor DarkGray
-        Write-Host "On its own:       ka add key   x close" -ForegroundColor DarkGray
+        Write-Host "On its own:       ka add key   kw key watch   x close" -ForegroundColor DarkGray
         if ($StatusText) {
             Write-Host "`n$StatusText" -ForegroundColor $StatusColor
             Set-Status ""
@@ -989,6 +1145,7 @@ function Show-KeyManager {
         try {
             if ($choiceRaw -match '^x$') { return }
             elseif ($choiceRaw -match '^ka$') { New-KeyPair }
+            elseif ($choiceRaw -match '^kw$') { Show-KeyWatch }
             elseif ($choiceRaw -match '^(\d+)([edip])$') {
                 $n = [int]$Matches[1]
                 $op = $Matches[2].ToLower()
@@ -1372,7 +1529,7 @@ do {
     Write-Host "`nAfter a number:  e edit   + insert above   - insert below   d delete" -ForegroundColor DarkGray
     Write-Host "                  < up   > down   , top   . bottom" -ForegroundColor DarkGray
     Write-Host "                  c copy from host   p push to host   i install a key on this host" -ForegroundColor DarkGray
-    Write-Host "On its own:       x exit   REVERT undo last change   ka add key   kl list keys" -ForegroundColor DarkGray
+    Write-Host "On its own:       x exit   REVERT undo last change   ka add key   kl list keys   kw key watch" -ForegroundColor DarkGray
     if ($StatusText) {
         Write-Host "`n$StatusText" -ForegroundColor $StatusColor
         Set-Status ""
@@ -1386,7 +1543,7 @@ do {
             $action = "exit"
             $isValid = $true
         }
-        elseif ($choiceRaw -match '^(ka|kl)$') {
+        elseif ($choiceRaw -match '^(ka|kl|kw)$') {
             $action = $choiceRaw.ToLower()
             $isValid = $true
         }
@@ -1423,6 +1580,10 @@ do {
     if ($action -eq "kl") {
         Start-Process powershell.exe -ArgumentList "-File", "`"$PSCommandPath`"", "keys"
         Set-Status "🔑 Key list opened in a new window." DarkGray
+        continue
+    }
+    if ($action -eq "kw") {
+        try { Show-KeyWatch } catch { Set-Status "❌ $($_.Exception.Message)" Red }
         continue
     }
     if ($action -eq "ka") {
