@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.31
+# v0.32
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -8,7 +8,7 @@
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.31"
+$Version = "0.32"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -1625,13 +1625,15 @@ function Invoke-UpdateCheck {
         return $false
     }
     Write-Host "`n✅ Updated to v$($found.Newer). The previous version is saved as ssh.ps1.previous." -ForegroundColor Green
-    Show-LatestReadme
+    Show-LatestReadme | Out-Null
     Write-Host "`n   Start the menu again to use it:  .\ssh.ps1"
     return $true
 }
 
 # After an update: fetch the README to the temp folder and page through it
-# with more (Space = next page, Q = quit). Read as UTF-8, which it is.
+# (Space = next page, Enter = next line, Q = quit). Read as UTF-8, which it is.
+# Out-Host writes straight to the screen: piping to more inside a function
+# had its output captured as the function's result, so nothing was shown.
 function Show-LatestReadme {
     $readme = "$env:TEMP\windows-ssh-README.md"
     try {
@@ -1641,8 +1643,10 @@ function Show-LatestReadme {
         return
     }
     Write-Host "`n📖 The latest README follows (saved as $readme)." -ForegroundColor Cyan
-    Read-Host "   Space = next page, Q = quit. Press Enter to start" | Out-Null
-    Get-Content -LiteralPath $readme -Encoding UTF8 | more
+    Read-Host "   Space = next page, Enter = next line, Q = quit. Press Enter to start" | Out-Null
+    # No try/catch here: Q stops the pager by stopping the pipeline, and a
+    # catch could turn that into printing the whole file.
+    Get-Content -LiteralPath $readme -Encoding UTF8 | Out-Host -Paging
 }
 
 # --- Main menu loop ---
