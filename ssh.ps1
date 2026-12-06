@@ -6,7 +6,7 @@
 
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
-$Version = "0.24"
+$Version = "0.25"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -374,28 +374,23 @@ function Move-Entry {
 
 function Get-Today { return (Get-Date -Format "yyyy-MM-dd") }
 
-# --- Post-quantum (ML-DSA / CNSA 2.0) key support ---
-# `ssh -Q key` lists the key types the installed OpenSSH supports. When a
-# Windows Update brings ML-DSA keys they appear there, and ka offers them
-# without any change to this script. Matched loosely (mldsa / ml-dsa)
-# because OpenSSH hasn't fixed the name yet.
-function Get-MLDSAKeyTypes {
-    # key-plain lists key types without their certificate variants
-    # (e.g. ssh-ed25519 but not ssh-ed25519-cert-v01@openssh.com). Older
-    # OpenSSH builds don't know key-plain, so fall back to key, and skip
-    # anything with -cert- either way: certificates can't be generated.
+# --- Key types the installed OpenSSH can generate ---
+# `ssh -Q key-plain` lists them (e.g. ssh-ed25519, ecdsa-sha2-nistp384), without
+# certificate variants. Older builds don't know key-plain, so fall back to
+# `ssh -Q key`, and skip anything with -cert- either way: certificates can't
+# be generated. ka builds its list from this, so new types such as ML-DSA
+# (post-quantum, CNSA 2.0) appear when a Windows Update brings them.
+function Get-PlainKeyTypes {
     try {
         $types = @(& ssh -Q key-plain 2>$null)
         if ($types.Count -eq 0) { $types = @(& ssh -Q key 2>$null) }
     } catch { return @() }
-    return @($types | Where-Object { $_ -match '(?i)ml-?dsa' -and $_ -notmatch '(?i)-cert-' })
+    return @($types | Where-Object { $_ -and $_ -notmatch '(?i)-cert-' })
 }
 
-# ssh -Q key prints full names (ssh-ed25519); ssh-keygen -t takes the short
-# form (ed25519). Best guess for a new type: drop "ssh-" and any "@domain".
-function ConvertTo-KeygenType {
-    param($name)
-    return (($name -replace '^(?i)ssh-', '') -replace '@.*$', '')
+function Get-MLDSAKeyTypes {
+    # Matched loosely (mldsa / ml-dsa) because OpenSSH hasn't fixed the name yet.
+    return @(Get-PlainKeyTypes | Where-Object { $_ -match '(?i)ml-?dsa' })
 }
 
 # Show a one-off status the first time ML-DSA support is found; a marker
@@ -470,49 +465,87 @@ function Get-KeyFiles {
 function New-KeyPair {
     Write-Host "`n🔑 Create a new key pair  (press Enter to accept the value shown)" -ForegroundColor Cyan
 
-    # Options: the four standard types, then any ML-DSA (post-quantum, CNSA 2.0)
-    # types the installed OpenSSH lists, then "other" to type a -t value.
-    # [1] is ECDSA on the NIST P-384 curve (CNSA 1.0), with a fixed length.
-    $opts = @(
-        @{ Label = "ECDSA P-384 (CNSA 1.0)"; Type = "ecdsa";   Bits = "384"; Fixed = "384 (P-384)" },
-        @{ Label = "ed25519";                Type = "ed25519"; Bits = "";    Fixed = "256 (fixed for ed25519)" },
-        @{ Label = "ecdsa";                  Type = "ecdsa";   Bits = "";    Fixed = "" },
-        @{ Label = "rsa";                    Type = "rsa";     Bits = "";    Fixed = "" }
-    )
-    $mldsa = @(Get-MLDSAKeyTypes)
-    foreach ($m in $mldsa) {
-        $tag = if ($m -match '87') { "ML-DSA, CNSA 2.0" } else { "ML-DSA, post-quantum" }
-        $opts += @{ Label = "$m ($tag)"; Type = (ConvertTo-KeygenType $m); Bits = ""; Fixed = "set by the type" }
+    # The list is what this PC's OpenSSH can make (ssh -Q key-plain). Known
+    # types get their usual ssh-keygen -t / -b and a note; any other type, e.g.
+    # ML-DSA when it arrives, is passed to ssh-keygen -t by its full name
+    # (ssh-keygen accepts the full names as well as short ones) with no -b,
+    # like ed25519: post-quantum signature keys come in fixed sizes.
+    $known = @{
+        "ssh-ed25519"                        = @{ T = "ed25519";    B = "";     Len = "256 (fixed)";          File = "ed25519";    Note = "Common default" }
+        "sk-ssh-ed25519@openssh.com"         = @{ T = "ed25519-sk"; B = "";     Len = "256 (fixed)";          File = "ed25519_sk"; Note = "needs a FIDO2 security key (e.g. YubiKey) plugged in" }
+        "ecdsa-sha2-nistp256"                = @{ T = "ecdsa";      B = "256";  Len = "256 (P-256)";          File = "ecdsa256";   Note = "" }
+        "ecdsa-sha2-nistp384"                = @{ T = "ecdsa";      B = "384";  Len = "384 (P-384)";          File = "ecdsa384";   Note = "Recommended 2026 ECDSA P-384 (CNSA 1.0)" }
+        "ecdsa-sha2-nistp521"                = @{ T = "ecdsa";      B = "521";  Len = "521 (P-521)";          File = "ecdsa521";   Note = "" }
+        "sk-ecdsa-sha2-nistp256@openssh.com" = @{ T = "ecdsa-sk";   B = "";     Len = "256 (fixed)";          File = "ecdsa_sk";   Note = "needs a FIDO2 security key (e.g. YubiKey) plugged in" }
+        "ssh-dss"                            = @{ T = "dsa";        B = "1024"; Len = "1024 (fixed for DSA)"; File = "dsa";        Note = "Deprecated: insecure, refused by current servers"; Warn = $true }
+        "ssh-rsa"                            = @{ T = "rsa";        B = "";     Len = "";                     File = "rsa";        Note = "RSA: widely supported; use 3072 or 4096 bits" }
     }
-    $opts += @{ Label = "other"; Type = ""; Bits = ""; Fixed = "" }
+    $types = @(Get-PlainKeyTypes)
+    if ($types.Count -eq 0) { $types = @("ssh-ed25519", "ecdsa-sha2-nistp384", "ssh-rsa") }   # couldn't ask ssh
 
-    $labels = @()
-    for ($i = 0; $i -lt $opts.Count; $i++) { $labels += "[$($i + 1)] $($opts[$i].Label)" }
-    Write-Host ("  Types:  " + (($labels | Select-Object -First 4) -join "   "))
-    Write-Host ("          " + (($labels | Select-Object -Skip 4) -join "   "))
-    if ($mldsa.Count -eq 0) {
-        Write-Host "          (your OpenSSH has no ML-DSA / CNSA 2.0 key types yet)" -ForegroundColor DarkGray
+    $opts = @()
+    foreach ($t in $types) {
+        $k = $known[$t]
+        if ($k) {
+            $opts += @{ Name = $t; T = $k.T; B = $k.B; Len = $k.Len; File = $k.File; Note = $k.Note; Warn = [bool]$k.Warn }
+        } else {
+            if ($t -match '(?i)ml-?dsa') {
+                $note = if ($t -match '87') { "Post-quantum ML-DSA (CNSA 2.0)" } else { "Post-quantum ML-DSA" }
+            } else {
+                $note = "New key type in your OpenSSH"
+            }
+            $file = (($t -replace '^(?i)ssh-', '') -replace '@.*$', '') -replace '[^A-Za-z0-9._-]', ''
+            $opts += @{ Name = $t; T = $t; B = ""; Len = "set by the type"; File = $file; Note = $note; Warn = $false }
+        }
+    }
+    $opts += @{ Name = "other"; T = ""; B = ""; Len = ""; File = ""; Note = "type an ssh-keygen -t value yourself"; Warn = $false }
+
+    # Default: P-384 if offered, else ed25519, else the first.
+    $def = 1
+    for ($i = $opts.Count - 1; $i -ge 0; $i--) { if ($opts[$i].Name -eq "ssh-ed25519") { $def = $i + 1 } }
+    for ($i = 0; $i -lt $opts.Count; $i++) { if ($opts[$i].Name -eq "ecdsa-sha2-nistp384") { $def = $i + 1 } }
+
+    Write-Host "  Types:"
+    for ($i = 0; $i -lt $opts.Count; $i++) {
+        $line = "    [$($i + 1)] $($opts[$i].Name)"
+        if ($opts[$i].Note) { $line += ": $($opts[$i].Note)" }
+        if ($opts[$i].Warn) { Write-Host $line -ForegroundColor DarkGray } else { Write-Host $line }
+    }
+    if (@($types | Where-Object { $_ -match '(?i)ml-?dsa' }).Count -eq 0) {
+        Write-Host "    (your OpenSSH has no ML-DSA / CNSA 2.0 key types yet)" -ForegroundColor DarkGray
     }
 
     while ($true) {
-        $answer = (Read-Host "  Type     [1]").Trim()
-        if ($answer -eq "" -or $answer -match '^(?i)(p-?384|ecdsa-?384)$') { $answer = "1" }
-        elseif ($answer -eq "ed25519") { $answer = "2" }
-        elseif ($answer -eq "ecdsa") { $answer = "3" }
-        elseif ($answer -eq "rsa") { $answer = "4" }
+        $answer = (Read-Host "  Type     [$def]").Trim()
+        if ($answer -eq "") { $answer = "$def" }
+        $pick = $null
         if ($answer -match '^\d+$' -and [int]$answer -ge 1 -and [int]$answer -le $opts.Count) {
-            $opt = $opts[[int]$answer - 1]
-            break
+            $pick = $opts[[int]$answer - 1]
+        } else {
+            # Also accept a listed name, or a few short forms.
+            $want = $answer
+            if ($answer -match '^(?i)(p-?384|ecdsa-?384)$') { $want = "ecdsa-sha2-nistp384" }
+            elseif ($answer -eq "ed25519") { $want = "ssh-ed25519" }
+            elseif ($answer -eq "rsa") { $want = "ssh-rsa" }
+            foreach ($o in $opts) { if ($o.Name -eq $want) { $pick = $o } }
         }
-        Write-Host "    ❌ Enter 1 to $($opts.Count)." -ForegroundColor Red
+        if (-not $pick) {
+            Write-Host "    ❌ Enter 1 to $($opts.Count)." -ForegroundColor Red
+            continue
+        }
+        if ($pick.Warn -and -not (Confirm-YesNo "$($pick.Name) keys are insecure and refused by current OpenSSH servers. Create one anyway? (y/N)")) {
+            continue
+        }
+        $opt = $pick
+        break
     }
-    $type = $opt.Type
-    $bits = $opt.Bits
+    $type = $opt.T
+    $bits = $opt.B
 
-    if ($opt.Label -eq "other") {
-        # For a key type this menu doesn't know about yet: the -t value is
-        # passed to ssh-keygen as typed, so its own error shows if it's wrong.
-        Write-Host "    Type the -t value for ssh-keygen. 'ssh -Q key' lists the types your OpenSSH supports." -ForegroundColor DarkGray
+    if ($opt.Name -eq "other") {
+        # For a key type this menu can't list: the -t value is passed to
+        # ssh-keygen as typed, so its own error shows if it's wrong.
+        Write-Host "    Type the -t value for ssh-keygen. 'ssh -Q key-plain' lists the types your OpenSSH supports." -ForegroundColor DarkGray
         while ($true) {
             $type = (Read-Host "  -t value").Trim()
             if ($type -match '^[A-Za-z0-9@._-]+$') { break }
@@ -524,24 +557,24 @@ function New-KeyPair {
             if ($answer -match '^\d+$') { $bits = $answer; break }
             Write-Host "    ❌ A number, or Enter for none." -ForegroundColor Red
         }
-    } elseif ($opt.Fixed) {
-        Write-Host "  Length   $($opt.Fixed)"
-    } else {
-        if ($type -eq "ecdsa") { $allowed = @("256", "384", "521"); $default = "256" }
-        else                   { $allowed = @("2048", "3072", "4096"); $default = "4096" }
+        $fileTag = (($type -replace '^(?i)ssh-', '') -replace '@.*$', '') -replace '[^A-Za-z0-9._-]', ''
+    } elseif ($opt.Name -eq "ssh-rsa") {
+        $allowed = @("2048", "3072", "4096")
         while ($true) {
-            $answer = (Read-Host ("  Length   [{0}]  ({1})" -f $default, ($allowed -join " / "))).Trim()
-            if ($answer -eq "") { $bits = $default; break }
+            $answer = (Read-Host "  Length   [4096]  (2048 / 3072 / 4096)").Trim()
+            if ($answer -eq "") { $bits = "4096"; break }
             if ($allowed -contains $answer) { $bits = $answer; break }
             Write-Host "    ❌ Choose one of: $($allowed -join ', ')" -ForegroundColor Red
         }
+        $fileTag = "rsa$bits"
+    } else {
+        Write-Host "  Length   $($opt.Len)"
+        $fileTag = $opt.File
     }
 
     $today = Get-Today
-    # ecdsa names include the length, e.g. id_ecdsa384_2026-12-06
-    $sizeTag = if ($type -eq "ecdsa") { $bits } else { "" }
-    $safeType = $type -replace '[^A-Za-z0-9._-]', ''
-    $defaultName = "id_$($safeType)$($sizeTag)_$today"
+    # e.g. id_ecdsa384_2026-12-06, id_ed25519_2026-12-06, id_rsa4096_2026-12-06
+    $defaultName = "id_$($fileTag)_$today"
     while ($true) {
         $name = (Read-Host "  Name     [$defaultName]").Trim()
         if ($name -eq "") { $name = $defaultName }

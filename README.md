@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.24
+📡 windows-ssh Quick Connect Menu v0.25
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -148,7 +148,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.24`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.25`. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -303,16 +303,28 @@ Changes made in Notepad (the "Configure SSH Menu" option) aren't backed up.
 ### Managing SSH keys: `ka` and `kl`
 
 **`ka`: add a key pair.** Asks for:
-- **Type:** `[1] ECDSA P-384 (CNSA 1.0)` (the default: P-384 is the curve the NSA's CNSA 1.0 suite specifies; see [Why ECDSA P-384](#why-ecdsa-p-384-cnsa-10)), `[2] ed25519`, `[3] ecdsa`, `[4] rsa`, or `other` to type an `ssh-keygen -t` value yourself:
+- **Type:** the list is every key type **your** OpenSSH can generate, read from `ssh -Q key-plain`, so it always matches your PC. The default is **ECDSA P-384** (see [Why ECDSA P-384](#why-ecdsa-p-384-cnsa-10)). With a current Windows OpenSSH it looks like this:
   ```
-    Types:  [1] ECDSA P-384 (CNSA 1.0)   [2] ed25519   [3] ecdsa   [4] rsa
-            [5] other
-            (your OpenSSH has no ML-DSA / CNSA 2.0 key types yet)
-    Type     [1]:
+    Types:
+      [1] ssh-ed25519: Common default
+      [2] sk-ssh-ed25519@openssh.com: needs a FIDO2 security key (e.g. YubiKey) plugged in
+      [3] ecdsa-sha2-nistp256
+      [4] ecdsa-sha2-nistp384: Recommended 2026 ECDSA P-384 (CNSA 1.0)
+      [5] ecdsa-sha2-nistp521
+      [6] sk-ecdsa-sha2-nistp256@openssh.com: needs a FIDO2 security key (e.g. YubiKey) plugged in
+      [7] ssh-dss: Deprecated: insecure, refused by current servers
+      [8] ssh-rsa: RSA: widely supported; use 3072 or 4096 bits
+      [9] other: type an ssh-keygen -t value yourself
+      (your OpenSSH has no ML-DSA / CNSA 2.0 key types yet)
+    Type     [4]:
   ```
-  Post-quantum **ML-DSA** keys (CNSA 2.0) are added to this list automatically once your OpenSSH supports them; see [When ML-DSA arrives](#when-ml-dsa-arrives).
-- **Length:** fixed at 384 for ECDSA P-384 and 256 for ed25519; for `[3] ecdsa` choose 256 / 384 / 521 (default 256); for rsa 2048 / 3072 / 4096 (default 4096); ML-DSA types set their own size; for `other` you can type a length or press Enter for none
-- **Name:** default `id_<type>_<date>`, with the length for ecdsa, e.g. `id_ecdsa384_2026-12-06` or `id_ed25519_2026-12-06`. It must contain `id_` so the menu treats it as a key, and it can't already exist.
+  You can type the number, the full name, or `ed25519`, `rsa` or `p-384`.
+  - **`sk-` types** create a key that only works with a FIDO2 security key plugged in. Without one, `ssh-keygen` reports an error.
+  - **`ssh-dss` (DSA)** is shown because your OpenSSH still lists it, but it's insecure and current servers refuse it, so choosing it asks you to confirm.
+  - **`ssh-rsa`** keys are fine. What OpenSSH deprecated is the old SHA-1 *signature* method of the same name, and RSA keys are signed with SHA-2 automatically.
+  - Post-quantum **ML-DSA** types (CNSA 2.0) appear in this list automatically once your OpenSSH supports them; see [When ML-DSA arrives](#when-ml-dsa-arrives).
+- **Length:** set by the type (ed25519 256, P-256/P-384/P-521 by their curve, DSA 1024, ML-DSA its own size). Only `ssh-rsa` asks: 2048 / 3072 / 4096, default 4096. For `other`, type a length or press Enter for none.
+- **Name:** default `id_<type>_<date>`, e.g. `id_ecdsa384_2026-12-06`, `id_ed25519_2026-12-06` or `id_rsa4096_2026-12-06`. It must contain `id_` so the menu treats it as a key, and it can't already exist.
 - **Comment:** default `<username>@<computer> <date>`
 
 It then runs `ssh-keygen`, which asks for the passphrase. The new key is added to the key list in `ssh-config-menu` (with a backup first, so `REVERT` works), and the public key is shown and copied to the clipboard ready to paste into a server's `~/.ssh/authorized_keys`. Finally it offers to load the key into ssh-agent and to install it on one of your menu hosts.
@@ -357,11 +369,11 @@ The overall goal is for the transition to be complete by 2035.
 The menu checks for it for you. `ka` (and the menu at start-up) runs `ssh -Q key-plain` (or `ssh -Q key` on older builds), which lists the key types your installed OpenSSH supports. Certificate variants (`…-cert-v01@openssh.com`) are ignored, since they can't be generated. As soon as a Windows Update brings an ML-DSA key type, it shows up there and:
 
 - **once**, the menu shows a status line such as `🆕 Your OpenSSH (OpenSSH_for_Windows_…) now supports ML-DSA (post-quantum, CNSA 2.0) keys: ka offers them.` (a marker file, `ssh-config-menu.mldsa-noticed`, stops it repeating);
-- **`ka`** lists each ML-DSA type as an extra option, e.g. `[5] ssh-mldsa87… (ML-DSA, CNSA 2.0)`, before `other`.
+- **`ka`** lists each ML-DSA type as an extra option, e.g. `[10] ssh-mldsa87@openssh.com: Post-quantum ML-DSA (CNSA 2.0)`, before `other`, and the "no ML-DSA yet" note disappears.
 
 No change to `ssh.ps1` is needed. Two caveats, as nothing ships ML-DSA SSH keys yet:
 
-- OpenSSH hasn't fixed the type name, so the menu matches anything containing `mldsa` / `ml-dsa` and passes `ssh-keygen -t` its best guess at the short name (the listed name without `ssh-` or `@…`). If `ssh-keygen` rejects that, the menu pauses so you can read its error; then use `other` and type the `-t` value from OpenSSH's release notes.
+- OpenSSH hasn't fixed the type name, so the menu matches anything containing `mldsa` / `ml-dsa` and passes its **full name** to `ssh-keygen -t`, with no `-b`, as for ed25519. `ssh-keygen` matches `-t` against the full names as well as the short ones (you can check this on your PC by creating a test key with `ssh-keygen -t ssh-ed25519`), and post-quantum signature keys come in fixed sizes. If `ssh-keygen` rejects it anyway, the menu pauses so you can read its error; then use `other` and type the `-t` value from OpenSSH's release notes.
 - Your **servers** need ML-DSA support too before such a key can sign in. `i` installs it anyway and its sign-in test tells you whether that server is ready.
 
 The next section shows how to follow OpenSSH for Windows releases yourself.
@@ -685,7 +697,7 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.24`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.25`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
