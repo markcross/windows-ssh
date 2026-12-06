@@ -6,7 +6,7 @@
 
 # Version shown in the menu title: 0.<number of the pull request that last
 # changed this script>, so you can tell which change your copy includes.
-$Version = "0.22"
+$Version = "0.24"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -380,8 +380,15 @@ function Get-Today { return (Get-Date -Format "yyyy-MM-dd") }
 # without any change to this script. Matched loosely (mldsa / ml-dsa)
 # because OpenSSH hasn't fixed the name yet.
 function Get-MLDSAKeyTypes {
-    try { $types = @(& ssh -Q key 2>$null) } catch { return @() }
-    return @($types | Where-Object { $_ -match '(?i)ml-?dsa' })
+    # key-plain lists key types without their certificate variants
+    # (e.g. ssh-ed25519 but not ssh-ed25519-cert-v01@openssh.com). Older
+    # OpenSSH builds don't know key-plain, so fall back to key, and skip
+    # anything with -cert- either way: certificates can't be generated.
+    try {
+        $types = @(& ssh -Q key-plain 2>$null)
+        if ($types.Count -eq 0) { $types = @(& ssh -Q key 2>$null) }
+    } catch { return @() }
+    return @($types | Where-Object { $_ -match '(?i)ml-?dsa' -and $_ -notmatch '(?i)-cert-' })
 }
 
 # ssh -Q key prints full names (ssh-ed25519); ssh-keygen -t takes the short
@@ -568,7 +575,11 @@ function New-KeyPair {
     & ssh-keygen @kgArgs
 
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $path)) {
-        Set-Status "❌ ssh-keygen didn't create $name." Red
+        # Pause so ssh-keygen's own message stays readable; the menu redraw
+        # would otherwise clear it.
+        Write-Host "`nPress Enter to continue..."
+        [void](Read-Host)
+        Set-Status "❌ ssh-keygen didn't create $name (see its message above). For a key type ka got wrong, use 'other' and type the -t value." Red
         return
     }
     Write-Host "`n✅ Created $name and $name.pub" -ForegroundColor Green
