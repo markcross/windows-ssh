@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.31
+📡 windows-ssh Quick Connect Menu v0.32
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -152,7 +152,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.31`, and so does the second line of `ssh.ps1` itself (`# v0.31`), so you can check a file without running it. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.32`, and so does the second line of `ssh.ps1` itself (`# v0.32`), so you can check a file without running it. The number after `0.` is the pull request that last changed `ssh.ps1`, so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -759,21 +759,21 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.31`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.32`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
 **From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
 
 ```
-🆕 windows-ssh v0.32 is available (you have v0.31).
+🆕 windows-ssh v0.33 is available (you have v0.32).
    What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
    Your ssh-config-menu, backups and scp history aren't touched.
 
 Update now? (y/N):
 ```
 
-- **`y`:** it downloads the new `ssh.ps1` to a temporary file (with a unique `?nocache=…` added to the address, so a browser or corporate proxy cache can't hand back an old copy) and checks it really is this script, with a version line. It then saves your current copy as `ssh.ps1.previous`, puts the new one in place and unblocks it. Next it downloads the latest README to `%TEMP%\windows-ssh-README.md` and shows it page by page with `more` (Space = next page, `Q` = quit), so you can see what's changed. The console may show emoji in it as odd characters. Then start `.\ssh.ps1` again to use the new version.
+- **`y`:** it downloads the new `ssh.ps1` to a temporary file (with a unique `?nocache=…` added to the address, so a browser or corporate proxy cache can't hand back an old copy) and checks it really is this script, with a version line. It then saves your current copy as `ssh.ps1.previous`, puts the new one in place and unblocks it. Next it downloads the latest README to `%TEMP%\windows-ssh-README.md` and shows it page by page (Space = next page, Enter = next line, `Q` = quit), so you can see what's changed. The console may show emoji in it as odd characters. Then start `.\ssh.ps1` again to use the new version.
 - **`n`:** the menu starts as normal, and you aren't asked again until the next day.
 - **`update`,** typed in the menu, checks straight away at any time.
 - **Only the standard install is updated.** A copy run from anywhere else is never checked or replaced; `update` just says so.
