@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.39
+# v0.40
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -9,7 +9,7 @@
 # from>. Every pull request bumps it, even README-only ones, so you can tell
 # which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.39"
+$Version = "0.40"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -1347,6 +1347,33 @@ function Read-PathField {
 # Enter = [2], the most recent. A path typed straight in works too (for one
 # that's just a number, pick 1 first). With no history yet, $suggested (if
 # any) is offered as [2] instead.
+# Picking a path by number asks Enter (use it) / e (edit) / b (back to the menu).
+# Returns $null for b: the caller cancels and goes back to the menu.
+# After picking a recent path by number: Enter = use it (y also works),
+# e = edit it, b = back to the menu ($null; n also works). Read-Host can't
+# put editable text on the line, so "edit"
+# copies the path to the clipboard to paste (Ctrl+V or right-click), change and
+# press Enter; Enter alone keeps it as it was.
+function Confirm-RecentPath {
+    param($label, $path, $hint)
+    while ($true) {
+        $answer = (Read-Host "  Use $($path)?  Enter = use, e = edit, b = back to the menu").Trim().ToLower()
+        if ($answer -eq "" -or $answer -eq "y" -or $answer -eq "yes") { return $path }
+        if ($answer -eq "b" -or $answer -eq "n" -or $answer -eq "no") { return $null }
+        if ($answer -eq "e") {
+            $copied = $true
+            try { Set-Clipboard -Value $path -ErrorAction Stop } catch { $copied = $false }
+            if ($copied) {
+                Write-Host "    📋 Copied to the clipboard: paste it (Ctrl+V or right-click), change it, then press Enter." -ForegroundColor DarkGray
+            } else {
+                Write-Host "    Type the changed path, or press Enter to keep it." -ForegroundColor DarkGray
+            }
+            return (Read-PathField $label $path $hint)
+        }
+        Write-Host "    ❌ Press Enter to use it, or type e or b." -ForegroundColor Red
+    }
+}
+
 function Read-RecentPath {
     param($label, $recent, $hint, $suggested)
     $list = @(@($recent) | Where-Object { $_ })
@@ -1370,7 +1397,7 @@ function Read-RecentPath {
         if ($answer -eq "1") { return (Read-PathField $label "" $hint) }
         if ($answer -match '^\d+$') {
             $n = [int]$answer
-            if ($n -ge 2 -and $n -le $list.Count + 1) { return $list[$n - 2] }
+            if ($n -ge 2 -and $n -le $list.Count + 1) { return (Confirm-RecentPath $label $list[$n - 2] $hint) }
             Write-Host "    ❌ Enter 1 to $($list.Count + 1), or type a path." -ForegroundColor Red
             continue
         }
@@ -1444,7 +1471,9 @@ function Copy-FromHost {
     Write-Host "     You can paste a path (Explorer: Shift+right-click, Copy as path) or drag a folder into this window.`n" -ForegroundColor DarkGray
 
     $source = Read-RecentPath "Source" $hist.Source "e.g. /home/user/*.log" $sugSource
+    if ($null -eq $source) { Set-Status "Copy cancelled." DarkGray; return }
     $dest = Read-RecentPath "Destination" $hist.Destination "e.g. Downloads\" "Downloads\"
+    if ($null -eq $dest) { Set-Status "Copy cancelled." DarkGray; return }
     $localDir = Resolve-LocalPath $dest
 
     # Remember what was typed even if the copy is then cancelled, so <n>c
@@ -1524,7 +1553,7 @@ function Send-ToHost {
         } else {
             $source = Read-PathField "Source" $defSource "e.g. Downloads\report.txt"
         }
-        if ($source -eq "-") {
+        if ($null -eq $source -or $source -eq "-") {
             Set-Status "Push cancelled." DarkGray
             return
         }
@@ -1552,6 +1581,7 @@ function Send-ToHost {
         break
     }
     $dest = Read-RecentPath "Destination" $rec.PushDestination "e.g. ~/" $sugDest
+    if ($null -eq $dest) { Set-Status "Push cancelled." DarkGray; return }
 
     if ($recursive) {
         Write-Host "`n  Sending the folder $localPath (with subfolders)"

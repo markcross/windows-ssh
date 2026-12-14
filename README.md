@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.39
+📡 windows-ssh Quick Connect Menu v0.40
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -155,7 +155,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.39`, and so does the second line of `ssh.ps1` itself (`# v0.39`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.40`, and so does the second line of `ssh.ps1` itself (`# v0.40`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -626,8 +626,20 @@ Each of the four prompts (`c` source and destination, `p` source and destination
 |---|---|
 | Enter | Use `[2]`, the most recent |
 | `1` | Type a new path (paste or drag also works) |
-| `2` … `10` | Reuse that path |
+| `2` … `10` | Pick that path, then press Enter to use it, or `e` / `b` (below) |
 | a path | Typed straight in also works. For a path that's just a number, pick `1` first |
+
+**After picking a path by number** you're asked:
+
+```
+  Use /home/user/logs/*2026-12-01.log?  Enter = use, e = edit, b = back to the menu:
+```
+
+- **Enter:** use it.
+- **`e`:** the path is copied to the clipboard and the prompt asks again. Paste it (Ctrl+V or right-click), change it with the arrow keys, then press Enter. Enter on its own keeps it unchanged.
+- **`b`:** cancels the copy or push and goes back to the main menu.
+
+Pressing Enter at the list (the last-used path) doesn't ask, so repeating a copy is still Enter, Enter.
 
 - **Server paths** (copy source, push destination) are kept **per host**, since each server has its own folders.
 - **PC paths** (copy destination, push source) are **shared by all hosts**, so `Downloads\wireshark\` is offered whichever server you copy from.
@@ -848,14 +860,14 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.39`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.40`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
 **From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
 
 ```
-🆕 windows-ssh v0.40 is available (you have v0.39).
+🆕 windows-ssh v0.41 is available (you have v0.40).
    What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
    Your ssh-config-menu, backups and scp history aren't touched.
 
