@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.41
+📡 windows-ssh Quick Connect Menu v0.42
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -156,7 +156,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.41`, and so does the second line of `ssh.ps1` itself (`# v0.41`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.42`, and so does the second line of `ssh.ps1` itself (`# v0.42`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -222,6 +222,8 @@ Username → username on the remote host
 Keyname → the key filename (must exist under the .ssh path define on your first line of ssh-config-menu )
 ```
 
+After those four fields a line can have an optional start folder, `port=` and `jump=`, in any order; see [Start folder](#optional-start-in-a-folder-on-the-remote-host) and [Port and jump host](#optional-port-and-jump-host).
+
 A line whose Alias starts with `-----` is a separator rather than a host, e.g. `-----#-#-#-` or `----- Production#-#-#-`. See [Separator lines](#separator-lines).
 
 ### Optional: start in a folder on the remote host
@@ -252,6 +254,45 @@ ssh -t -i "<keypath>" mark@bluebottle 'export PROMPT_COMMAND=''cd /var/www; unse
 - If the folder doesn't exist you'll see a `cd` error and stay wherever your profile left you
 
 Notes: the remote login shell must be bash (zsh ignores `PROMPT_COMMAND`, so you'd connect without changing folder). The folder can't contain spaces or a `#`. `~/projects` style paths work.
+
+### Optional: port and jump host
+
+Two more optional fields cover servers that aren't directly on port 22:
+
+```
+bluebottle#bluebottle#mark#id_ecdsa_2024-04-17#port=2222
+app server#app01#mark#id_ecdsa_2024-04-17#/var/www#port=2222#jump=JumpBox
+```
+
+- **`port=2222`:** connect on that port instead of 22.
+- **`jump=JumpBox`:** go through the menu entry whose alias is `JumpBox` (a bastion). A jump host can have its own `jump=`, making a chain.
+
+**Writing them:**
+- After the first four fields, the folder, `port=` and `jump=` can come in any order; the menu writes them back as folder, port, jump.
+- Each may appear once. Leave one out rather than writing it empty.
+- `port=` is 1–65535, and `jump=` must be another entry's alias exactly.
+
+**On the menu line** they show at the end, e.g. `[4] mark@app01:/var/www (app server) [key: id_ecdsa_2024-04-17] [port 2222, via JumpBox]`. A mistake (a port out of range, an extra given twice) shows as `⚠️ … fix with 4e`, and that entry won't connect until it's fixed.
+
+**`e` edit** asks for them after the folder:
+
+```
+  Folder   [/var/www]:
+  Port     [22]: 2222
+  Jump via [none]: JumpBox
+```
+
+- **Enter** keeps the value shown, and **`-`** removes it: back to port 22, or no jump.
+- **Jump via** must be another entry's alias. If it isn't, you're shown the list to choose from.
+- **Inserting** with `+` or `-` starts from a copy of the neighbouring entry, port and jump included, so a new server behind the same bastion is just Enter.
+
+**Every command that connects uses them:** connecting, `c`, `p`, `i`, `kc` and `<n>kc`. They become `-p 2222` for ssh, `-P 2222` for scp, and `-J` for the jump. A `jump=` naming an alias that doesn't exist, or a loop (A via B via A), stops with a clear message instead of trying to connect.
+
+**Which key the jump host uses:**
+- **After `export`:** the menu passes the jump host's name from `.ssh\config`, e.g. `-J JumpBox`. ssh then signs in to the bastion with **that entry's own key**, port and any further jump, from its block in the config.
+- **Without an export:** the menu passes `-J user@host[:port]` for each hop. ssh then signs in to the jump hosts with your **ssh-agent keys**, so load the bastion's key with `.\ssh.ps1 add`.
+
+The export also writes `Port` and `ProxyJump`, so plain `ssh app-server`, VS Code and sshm go through the bastion too (see [Export](#export-to-sshconfig)).
 
 ### Managing entries from the menu
 
@@ -761,6 +802,7 @@ Match all
 - **Host names:** an alias with spaces or other special characters becomes a usable name (`PRIMARY Bastion` → `PRIMARY-Bastion`, then `-2`, `-3` if two collide). The real alias is kept in a comment.
 - **Keys:** written as `IdentityFile ~/.ssh/<key>`, the same on Windows, Linux and macOS.
 - **Separators:** kept as comments. Hosts below a labelled separator (`----- Production`) get sshm's `# Tags: Production` line, so sshm groups them; a plain `-----` ends the tag.
+- **Port and jump:** written as `Port …` and `ProxyJump <jump host's name>`, so ssh follows a chain of jump hosts automatically.
 - **Start folder and key list:** kept as `# windows-ssh:` comments. ssh ignores them.
 
 **How it fits into your file:**
@@ -910,14 +952,14 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.41`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.42`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
 **From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
 
 ```
-🆕 windows-ssh v0.42 is available (you have v0.41).
+🆕 windows-ssh v0.43 is available (you have v0.42).
    What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
    Your ssh-config-menu, backups and scp history aren't touched.
 
@@ -983,3 +1025,4 @@ The version shown in the menu title, with what changed in it.
 - v0.36 kc checks every server and reports where a stronger key can be used
 - v0.39 c and p offer your 9 most recent paths per prompt
 - v0.41 export writes the menu's hosts into .ssh\config in the standard Unix ssh format (the folder where your keys are)
+- v0.42 port= and jump= per entry available, used by every command and written to the export to config file as well
