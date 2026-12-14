@@ -1,15 +1,15 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.44
+# v0.45
 # https://github.com/markcross/windows-ssh
 
-#   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
+#   wt.exe powershell -NoExit -File "C:\Users\you\ssh.ps1"
 #   doesn't work
 
 # Version shown in the menu title: 0.<number of the pull request it came
 # from>. Every pull request bumps it, even README-only ones, so you can tell
 # which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.44"
+$Version = "0.45"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -237,7 +237,9 @@ function Get-ExportSection {
         $out += "    HostName $($e.Host)"
         $out += "    User $($e.Username)"
         $out += "    IdentityFile $key"
-        if ($e.Port) { $out += "    Port $($e.Port)" }
+        # An invalid port would stop ssh reading the whole file, so it's left
+        # out (the problem comment below says why).
+        if ($e.Port -match '^\d{1,5}$' -and [int]$e.Port -ge 1 -and [int]$e.Port -le 65535) { $out += "    Port $($e.Port)" }
         if ($e.Jump) {
             if ($null -ne $names[$e.Jump]) { $out += "    ProxyJump $($names[$e.Jump])" }
             else { $out += "    # windows-ssh: jump=$($e.Jump) isn't the alias of a menu entry" }

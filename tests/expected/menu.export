@@ -1,0 +1,68 @@
+# >>> windows-ssh: generated from ssh-config-menu. Change these hosts in the menu; edits here are replaced.
+# windows-ssh: keys id_ecdsa_2024-04-17 2013_id_rsa
+
+Host Bastion-as-cane.admin
+    # windows-ssh: alias Bastion as cane.admin
+    HostName mdp
+    User cane.admin
+    IdentityFile ~/.ssh/id_ecdsa_2024-04-17
+
+Host JumpBox
+    HostName 198.51.100.37
+    User cane
+    IdentityFile ~/.ssh/id_ecdsa_2024-04-17
+
+# ----- Production
+
+# Tags: Production
+Host bluebottle
+    HostName bluebottle
+    User cane
+    IdentityFile ~/.ssh/id_ecdsa_2024-04-17
+    Port 2222
+    # windows-ssh: folder /var/www
+
+# Tags: Production
+Host app-server
+    # windows-ssh: alias app server
+    HostName app01
+    User cane
+    IdentityFile ~/.ssh/id_ecdsa_2024-04-17
+    Port 2222
+    ProxyJump JumpBox
+    # windows-ssh: folder /var/www
+
+# Tags: Production
+Host app-server-2
+    # windows-ssh: alias app server
+    HostName app02
+    User cane
+    IdentityFile ~/.ssh/2013_id_rsa
+    ProxyJump app-server
+
+# Tags: Production
+Host deep
+    HostName db01
+    User cane
+    IdentityFile ~/.ssh/2013_id_rsa
+    # windows-ssh: jump=nowhere isn't the alias of a menu entry
+
+# -----
+
+Host bad-port
+    # windows-ssh: alias bad port
+    HostName mdp2
+    User cane
+    IdentityFile ~/.ssh/id_ecdsa_2024-04-17
+    # windows-ssh: problem: port must be a number from 1 to 65535
+
+Host weird-name
+    # windows-ssh: alias *weird* name!
+    HostName mdp3
+    User cane
+    IdentityFile ~/.ssh/id_ecdsa_2024-04-17
+    Port 22
+
+# Settings below this line apply to all hosts again.
+Match all
+# <<< windows-ssh

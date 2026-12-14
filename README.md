@@ -9,6 +9,8 @@ It works for me in a extremely locked down corporate user profile environment af
 
 **New here?** Follow the step-by-step [Installation](#installation) instructions; the same page shows how to update.
 
+**On Linux or macOS?** [scpm](#scpm-for-linux-and-macos) is the companion script: the same scp copy and push, and key management, using the same `ssh-config-menu` file, so you can copy it between machines.
+
 In your %USERPROFILE% I created a file called "ssh.ps1". The script was built up over time and polished by various AI coding sessions, as agentic coding is surely the way forwards?
 
 When I run a PowerShell icon from my task bar it comes up in my %USERPROFILE% so can now run the script linux style:
@@ -34,12 +36,12 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.44
-[0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
-[1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
-[2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
-[3] mark@ezSEC (SECONDARY Bastion) [key: id_ecdsa_2024-04-17]
-[4] mark@bluebottle (bluebottle) [key: id_ecdsa_2024-04-17]
+📡 windows-ssh Quick Connect Menu v0.45
+[0] cane.admin@mdp (Bastion as cane.admin) [key: id_ecdsa_2024-04-17]
+[1] cane@198.51.100.37 (JumpBox) [key: id_ecdsa_2024-04-17]
+[2] cane@mdp (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
+[3] cane@mdp2 (SECONDARY Bastion) [key: id_ecdsa_2024-04-17]
+[4] cane@bluebottle (bluebottle) [key: id_ecdsa_2024-04-17]
 [5] Configure SSH Menu (edit config file)
 
 After a number:  e edit   + insert above   - insert below   d delete
@@ -89,8 +91,8 @@ After an action, the menu redraws straight away with the result underneath, e.g.
 ```
 [5] Configure SSH Menu (edit config file)
 ...
-🚀 Opened a new window connecting to mark@bluebottle
-Running: ssh -i "C:\Users\you\.ssh\id_ecdsa_2024-04-17" mark@bluebottle
+🚀 Opened a new window connecting to cane@bluebottle
+Running: ssh -i "C:\Users\you\.ssh\id_ecdsa_2024-04-17" cane@bluebottle
 
 Enter the number of your choice:
 ```
@@ -107,7 +109,7 @@ The result disappears at the next redraw.
 [1] aws.pem  ?
       no .pub file
 [2] id_ecdsa_2024-04-17  ED25519 256  your_email@example.com 2026-05-22
-      loaded in ssh-agent · in key list · used by: Bastion as mark.cross, JumpBox, PRIMARY Bastion, SECONDARY Bastion, bluebottle
+      loaded in ssh-agent · in key list · used by: Bastion as cane.admin, JumpBox, PRIMARY Bastion, SECONDARY Bastion, bluebottle
 [3] id_ed25519_2026-11-24  ED25519 256  you@PC123 2026-11-24
       loaded in ssh-agent · in key list
 [4] id_ed25519_mdp  ED25519 256  you@PC123 2026-11-24
@@ -157,7 +159,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.44`, and so does the second line of `ssh.ps1` itself (`# v0.44`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.45`, and so does the second line of `ssh.ps1` itself (`# v0.45`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -199,11 +201,11 @@ id_ecdsa_2024-04-17
 .ssh = "$env:USERPROFILE\.ssh\"
 id_ecdsa_2024-04-17
 2013_id_rsa
-Bastion as mark.cross#ezPR#mark.cross#id_ecdsa_2024-04-17
-JumpBox#192.168.165.10#mark#id_ecdsa_2024-04-17
-PRIMARY Bastion#ezPR#mark#id_ecdsa_2024-04-17
-SECONDARY Bastion#ezSEC#mark#id_ecdsa_2024-04-17
-bluebottle#bluebottle#mark#id_ecdsa_2024-04-17
+Bastion as cane.admin#mdp#cane.admin#id_ecdsa_2024-04-17
+JumpBox#198.51.100.37#cane#id_ecdsa_2024-04-17
+PRIMARY Bastion#mdp#cane#id_ecdsa_2024-04-17
+SECONDARY Bastion#mdp2#cane#id_ecdsa_2024-04-17
+bluebottle#bluebottle#cane#id_ecdsa_2024-04-17
 ```
 
 ## Explanation
@@ -232,21 +234,21 @@ A line whose Alias starts with `-----` is a separator rather than a host, e.g. `
 Add a fifth field, "Alias#Host#Username#Keyname#Folder", and the menu will SSH in and `cd` to that folder in one step. Lines without it work exactly as before.
 
 ```
-bluebottle#bluebottle#mark#id_ecdsa_2024-04-17#/var/www
-JumpBox#192.168.165.10#mark#id_ecdsa_2024-04-17
+bluebottle#bluebottle#cane#id_ecdsa_2024-04-17#/var/www
+JumpBox#198.51.100.37#cane#id_ecdsa_2024-04-17
 ```
 
 The folder shows in the menu after the host:
 
 ```
-[0] mark@bluebottle:/var/www (bluebottle) [key: id_ecdsa_2024-04-17]
-[1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
+[0] cane@bluebottle:/var/www (bluebottle) [key: id_ecdsa_2024-04-17]
+[1] cane@198.51.100.37 (JumpBox) [key: id_ecdsa_2024-04-17]
 ```
 
 Behind the scenes it runs:
 
 ```
-ssh -t -i "<keypath>" mark@bluebottle 'export PROMPT_COMMAND=''cd /var/www; unset PROMPT_COMMAND''; exec $SHELL -l'
+ssh -t -i "<keypath>" cane@bluebottle 'export PROMPT_COMMAND=''cd /var/www; unset PROMPT_COMMAND''; exec $SHELL -l'
 ```
 
 - `-t` gives you a proper interactive terminal
@@ -261,8 +263,8 @@ Notes: the remote login shell must be bash (zsh ignores `PROMPT_COMMAND`, so you
 Two more optional fields cover servers that aren't directly on port 22:
 
 ```
-bluebottle#bluebottle#mark#id_ecdsa_2024-04-17#port=2222
-app server#app01#mark#id_ecdsa_2024-04-17#/var/www#port=2222#jump=JumpBox
+bluebottle#bluebottle#cane#id_ecdsa_2024-04-17#port=2222
+app server#app01#cane#id_ecdsa_2024-04-17#/var/www#port=2222#jump=JumpBox
 ```
 
 - **`port=2222`:** connect on that port instead of 22.
@@ -273,7 +275,7 @@ app server#app01#mark#id_ecdsa_2024-04-17#/var/www#port=2222#jump=JumpBox
 - Each may appear once. Leave one out rather than writing it empty.
 - `port=` is 1–65535, and `jump=` must be another entry's alias exactly.
 
-**On the menu line** they show at the end, e.g. `[4] mark@app01:/var/www (app server) [key: id_ecdsa_2024-04-17] [port 2222, via JumpBox]`. A mistake (a port out of range, an extra given twice) shows as `⚠️ … fix with 4e`, and that entry won't connect until it's fixed.
+**On the menu line** they show at the end, e.g. `[4] cane@app01:/var/www (app server) [key: id_ecdsa_2024-04-17] [port 2222, via JumpBox]`. A mistake (a port out of range, an extra given twice) shows as `⚠️ … fix with 4e`, and that entry won't connect until it's fixed.
 
 **`e` edit** asks for them after the folder:
 
@@ -332,11 +334,11 @@ Save? (y/N): y
 Give an entry an alias starting with `-----` to draw a line across the menu, e.g. to group your hosts. Only the alias is asked for; the other fields are filled with `-`. The line is as wide as the longest entry, and anything after the dashes is kept as a label:
 
 ```
-[0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
+[0] cane.admin@mdp (Bastion as cane.admin) [key: id_ecdsa_2024-04-17]
 [1] -----------------------------------------------------------------
-[2] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
+[2] cane@198.51.100.37 (JumpBox) [key: id_ecdsa_2024-04-17]
 [3] ----- Production ------------------------------------------------
-[4] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
+[4] cane@mdp (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
 ```
 
 In `ssh-config-menu` these are lines like `-----#-#-#-` or `----- Production#-#-#-`. A separator keeps its number, so you can edit, move or delete it like any entry (`1e`, `1<`, `1d`). Choosing it, or using `c`, `p` or `i` on it, just says it's a separator. Separators aren't offered as hosts when installing a key.
@@ -537,14 +539,14 @@ Installing a newer release from GitHub ahead of Windows Update normally needs ad
 windows-ssh server check — 2026-12-08 14:10 — OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2
 Recommended key types, strongest first: ecdsa-sha2-nistp384
 
-[0] mark@bluebottle (bluebottle)
+[0] cane@bluebottle (bluebottle)
     Your key            ecdsa-sha2-nistp256  (id_ecdsa_2024-04-17)
     Server accepts      ssh-ed25519, ecdsa-sha2-nistp256, ecdsa-sha2-nistp384, rsa-sha2-512, rsa-sha2-256
     → UPGRADE POSSIBLE: ecdsa-sha2-nistp384 (P-384, CNSA 1.0). Create it with ka, then install it with 0i.
     Key exchange used   curve25519-sha256
     Server also offers  sntrup761x25519-sha512@openssh.com (post-quantum: your OpenSSH can't use it yet)
 
-[2] mark@192.168.165.10 (JumpBox)
+[2] cane@198.51.100.37 (JumpBox)
     ⚠️ couldn't connect (timed out): is the host up, and are you on its network or VPN?
 
 Summary: 5 checked · 2 can upgrade · 1 already recommended · 1 can't tell · 1 couldn't check
@@ -692,7 +694,7 @@ Pressing Enter at the list (the last-used path) doesn't ask, so repeating a copy
 - **Paths are saved even when a copy or push fails or is cancelled at the check step,** so the path you just typed is offered first to correct.
 - **The first time,** before there's any history, `c` suggests the entry's start folder and `Downloads\`, and `p` suggests the entry's start folder (or `~/`) as the destination. `p` never suggests a source, so pressing Enter can't upload a whole folder by accident.
 
-They're stored in `%USERPROFILE%\ssh-config-menu.scp`: one line per host for its server paths, and one `*local*` line for the shared PC paths. `%`, `#` and `|` inside paths are stored as `%25`, `%23` and `%7C`, so they can't break the format. Older files, from before the lists, are read as they are, with each host's PC paths gathered into the shared list. Delete the file to forget them all.
+They're stored in `%USERPROFILE%\ssh-config-menu.scp`: one line per host for its server paths, and one `*local*` line for the shared PC paths. ([scpm](#scpm-for-linux-and-macos) uses the same file: server paths are shared, and it keeps its own paths in a `*unix-local*` line, which the Windows menu leaves alone.) `%`, `#` and `|` inside paths are stored as `%25`, `%23` and `%7C`, so they can't break the format. Older files, from before the lists, are read as they are, with each host's PC paths gathered into the shared list. Delete the file to forget them all.
 
 **Notes:**
 - It signs in with the entry's key, like connecting does. A password or passphrase prompt appears in the menu window.
@@ -778,10 +780,10 @@ There's no default source the first time, so pressing Enter can never upload a w
 # Exported 2026-12-14 15:20 by windows-ssh v0.41
 # windows-ssh: keys id_ecdsa_2024-04-17 2013_id_rsa
 
-Host Bastion-as-mark.cross
-    # windows-ssh: alias Bastion as mark.cross
-    HostName ezPR
-    User mark.cross
+Host Bastion-as-cane.admin
+    # windows-ssh: alias Bastion as cane.admin
+    HostName mdp
+    User cane.admin
     IdentityFile ~/.ssh/id_ecdsa_2024-04-17
 
 # ----- Production
@@ -789,7 +791,7 @@ Host Bastion-as-mark.cross
 # Tags: Production
 Host bluebottle
     HostName bluebottle
-    User mark
+    User cane
     IdentityFile ~/.ssh/id_ecdsa_2024-04-17
     # windows-ssh: folder /var/www
 
@@ -803,7 +805,7 @@ Match all
 - **Host names:** an alias with spaces or other special characters becomes a usable name (`PRIMARY Bastion` → `PRIMARY-Bastion`, then `-2`, `-3` if two collide). The real alias is kept in a comment.
 - **Keys:** written as `IdentityFile ~/.ssh/<key>`, the same on Windows, Linux and macOS.
 - **Separators:** kept as comments. Hosts below a labelled separator (`----- Production`) get sshm's `# Tags: Production` line, so sshm groups them; a plain `-----` ends the tag.
-- **Port and jump:** written as `Port …` and `ProxyJump <jump host's name>`, so ssh follows a chain of jump hosts automatically.
+- **Port and jump:** written as `Port …` and `ProxyJump <jump host's name>`, so ssh follows a chain of jump hosts automatically. A port that isn't valid (e.g. `port=99999`) is left out, with a problem comment, because ssh would otherwise refuse to read the whole file.
 - **Start folder and key list:** kept as `# windows-ssh:` comments. ssh ignores them.
 
 **How it fits into your file:**
@@ -815,7 +817,7 @@ Match all
 
 **`ssh-config-menu` stays the master.** Edits made inside the section, by hand or in sshm, are replaced at the next refresh. Hosts you add *outside* the section are never touched.
 
-**On Linux or macOS:** copy everything from `# >>> windows-ssh` to `# <<< windows-ssh` into `~/.ssh/config` there, near the top. Copy the key files into `~/.ssh/` with the same names.
+**On Linux or macOS:** copy `ssh-config-menu` to your home folder there and run [scpm](#scpm-for-linux-and-macos)'s `export`, which writes the same section. Or copy everything from `# >>> windows-ssh` to `# <<< windows-ssh` into `~/.ssh/config` there, near the top. Either way, copy the key files into `~/.ssh/` with the same names.
 
 ## Import from an ssh config
 
@@ -846,6 +848,164 @@ Match all
 5. **`Import (…)? (y/N)`.** It's saved like any other change: backed up first, so `REVERT` undoes it, and the export section is refreshed if you use it.
 
 **Key names:** any key name works in `ssh-config-menu`. A line without a `#` is a key, so names like `production_key` from a Linux config need no renaming.
+
+## scpm for Linux and macOS
+
+`scpm` is a bash script for Linux and macOS that does the two things [sshm](https://github.com/Gu1llaum-3/sshm) doesn't: **copying files with scp** and **managing SSH keys**. It uses the same `~/ssh-config-menu` as the Windows menu, so you can copy that file between your PC and a Linux or Mac machine either way. It doesn't connect: use sshm or `ssh <name>` for that.
+
+```
+📡 scpm v0.45 — scp and keys for /home/cane/ssh-config-menu
+[0] cane.admin@mdp (Bastion as cane.admin) [key: id_ecdsa_2024-04-17]
+[1] cane@198.51.100.37 (JumpBox) [key: id_ecdsa_2024-04-17]
+[2] ----- Production -----------------------------------------------------------
+[3] cane@bluebottle:/var/www (bluebottle) [key: id_ecdsa_2024-04-17] [port 2222]
+
+After a number:  c copy from host   p push to host   i install a key on this host   kc check this host
+On its own:      ka add key   kl keys   kc check servers   add load keys into ssh-agent
+                 m edit ssh-config-menu   REVERT undo last change   export   import   update   x exit
+```
+
+### Install
+
+Everything goes in your home folder, so you don't need root. Run these in a terminal on the Linux or Mac machine.
+
+**1. Check OpenSSH and bash**
+
+```bash
+ssh -V
+```
+
+```bash
+bash --version
+```
+
+`ssh -V` should print an `OpenSSH_…` version: Linux and macOS have it already (if not, install your distribution's `openssh-client` package). bash must be **4 or newer**. Linux has that; macOS comes with bash 3.2, so on a Mac install a newer one with [Homebrew](https://brew.sh) (scpm then finds it by itself):
+
+```bash
+brew install bash
+```
+
+**2. Download scpm into `~/bin`**
+
+```bash
+mkdir -p ~/bin && curl -fsSL https://raw.githubusercontent.com/markcross/windows-ssh/main/scpm -o ~/bin/scpm && chmod +x ~/bin/scpm
+```
+
+No curl? Use `wget -O ~/bin/scpm https://raw.githubusercontent.com/markcross/windows-ssh/main/scpm` instead, then `chmod +x ~/bin/scpm`.
+
+**3. Make `scpm` a command**
+
+Check whether `~/bin` is already on your `PATH`:
+
+```bash
+scpm version
+```
+
+If that says `command not found`, add `~/bin` to your `PATH` (Ubuntu and Debian add it by themselves once you log in again). For bash (most Linux):
+
+```bash
+echo 'export PATH="$HOME/bin:$PATH"' >> ~/.bashrc && . ~/.bashrc
+```
+
+For zsh (macOS):
+
+```bash
+echo 'export PATH="$HOME/bin:$PATH"' >> ~/.zshrc && . ~/.zshrc
+```
+
+**4. Optional: bring your hosts and keys from Windows**
+
+Skip this to start from the Linux machine's own `~/.ssh/config` instead (step 5). From **Windows PowerShell** on your PC, with `cane@bluebottle` being the Linux or Mac machine:
+
+```powershell
+scp $env:USERPROFILE\ssh-config-menu cane@bluebottle:~/
+```
+
+```powershell
+scp $env:USERPROFILE\.ssh\id_ecdsa_2024-04-17 $env:USERPROFILE\.ssh\id_ecdsa_2024-04-17.pub cane@bluebottle:~/.ssh/
+```
+
+(Or use the Windows menu's `p` push on that machine's entry: source `ssh-config-menu`, destination `~/`.) The file needs no changes; see [Moving the file between Windows and Linux](#moving-the-file-between-windows-and-linux).
+
+Then on the Linux or Mac machine, make the private keys readable only by you, or ssh refuses them (scpm's key window does this too, with `<n>f`):
+
+```bash
+chmod 700 ~/.ssh && chmod 600 ~/.ssh/id_ecdsa_2024-04-17
+```
+
+A private key copied to another machine is one more place it can be stolen from. If you'd rather not, leave the keys out: create a new key on this machine with `ka` and install it on your hosts with `<n>i`.
+
+**5. First run**
+
+```bash
+scpm
+```
+
+With no `~/ssh-config-menu` yet, it offers to create one (see [First run](#first-run) below).
+
+**6. Load your keys into ssh-agent**
+
+```bash
+scpm add
+```
+
+It asks for each key's passphrase once. If it says no ssh-agent is running, see [scpm and ssh-agent](#scpm-and-ssh-agent).
+
+**Updating:** `scpm update` (or `update` in the menu) checks GitHub, shows the new version and asks first. The old version is kept as `~/bin/scpm.previous`; to go back, `mv ~/bin/scpm.previous ~/bin/scpm`.
+
+### First run
+
+With no `~/ssh-config-menu` yet, scpm offers:
+
+- **`i`: create it from `~/.ssh/config`.** The same rules as [import](#import-from-an-ssh-config): each simple `Host` block becomes an entry, sshm `# Tags:` become separators, and it asks which keys `scpm add` should load. Your `~/.ssh/config` is only read.
+- **`e`: create it empty,** then add hosts with `m`, which opens it in your editor.
+
+Or copy your `ssh-config-menu` from Windows (`%USERPROFILE%\ssh-config-menu`) to `~/ssh-config-menu` first, and scpm uses it as it is.
+
+### Commands
+
+| Type | Does |
+|---|---|
+| `<n>c` | Copy files from host `<n>` to this machine ([as on Windows](#copying-files-from-a-host-scp)) |
+| `<n>p` | Push files from this machine to host `<n>` ([as on Windows](#pushing-files-to-a-host-scp)) |
+| `<n>i` | Install one of your public keys on host `<n>`, test it, and offer to switch the entry to it |
+| `<n>kc` / `kc` | [Server check](#server-check-kc) for one host / all hosts (the report opens in `less`) |
+| `ka` | Create a key pair: the same types, names and defaults as the Windows `ka` |
+| `kl` | The key window: `<n>e` comment, `<n>p` passphrase, `<n>d` delete (moved to `~/.ssh/deleted/`), `<n>i` install on a host, **`<n>l` load into ssh-agent, `<n>u` unload, `<n>f` fix permissions** |
+| `add` | Load the key list into ssh-agent (like `.\ssh.ps1 add`) |
+| `m` | Edit `ssh-config-menu` in your editor (`$VISUAL`, `$EDITOR`, or nano). Reordering, separators, adding and editing entries are done here |
+| `REVERT` | Undo the last change, including an edit with `m` ([Backups and REVERT](#backups-and-revert)) |
+| `export` / `import` | The same as on Windows: [Export](#export-to-sshconfig), [Import](#import-from-an-ssh-config) |
+| `update` | Update scpm from GitHub |
+| a number | Shows the ssh command to connect (scpm doesn't connect itself) |
+| `x` | Exit |
+
+From the command line: `scpm keys` (the key window), `scpm add`, `scpm export` (no questions, e.g. after copying a new `ssh-config-menu` across), `scpm update`, `scpm version`.
+
+### How it differs from Windows
+
+- **Paths on this machine:** `Downloads/...` is your Downloads folder, `~/...` your home, `./...` the current folder, and other relative paths are relative to your home folder. **Tab completes them**, and `e` on a recent path puts it on the line to edit (no clipboard needed).
+- **Key permissions:** ssh refuses a private key that other users can read. The key window flags it, and `<n>f` sets it to 600.
+- **Only `~/ssh-config-menu` is used for your hosts.** `~/.ssh/config` is read only by `import` (and the first run), and written only by `export`.
+- **Not in scpm:** connecting, key watch (`kw`), and the in-menu entry editing (`e`, `+`, `-`, moves, `d`): use `m` instead.
+
+### Moving the file between Windows and Linux
+
+- **The `.ssh = ` line:** `.ssh = "$env:USERPROFILE\.ssh\"` means `~/.ssh` in scpm, so the line needs no change. A new file made by scpm uses that same line.
+- **Line endings and encoding:** scpm keeps a file's Windows line endings and byte-order mark when it writes it back, so the copy back to Windows is clean.
+- **Keys:** copy the key files into `~/.ssh/` with the same names, then `kl` and `<n>f` if their permissions need fixing.
+- **Recent paths** (`ssh-config-menu.scp`) can be copied too: the server paths are shared, and each side keeps its own local paths.
+
+### scpm and ssh-agent
+
+On Windows the agent is a service that keeps your keys loaded. On Linux it usually only lasts for your login session:
+
+- **Desktop Linux and macOS** normally run an agent for you: `scpm add` loads your keys into it.
+- **Over SSH, or with no desktop,** there may be no agent. scpm then says so. Start one for that terminal with `eval "$(ssh-agent)"`, or use `keychain` to keep one between logins. Adding `AddKeysToAgent yes` to `~/.ssh/config` loads a key the first time you use it.
+
+### Tests
+
+`bash tests/run.sh` checks that scpm and `ssh.ps1` produce the same export and import (the files in `tests/expected`), plus scpm's file handling and recent paths. `ssh.ps1` is checked too when PowerShell 7 (`pwsh`) is installed, running its functions in Constrained Language Mode.
 
 ## Using an AWS `.pem` key
 
@@ -910,6 +1070,8 @@ ssh -v -i "$env:USERPROFILE\.ssh\aws-prod.pem" ec2-user@<host>
 ```
 
 ## Installation
+
+**On Linux or macOS?** This section is for Windows. See [Install scpm](#install) instead.
 
 Everything goes into your own profile folder (`%USERPROFILE%`, e.g. `C:\Users\you`), so you don't need administrator rights, as long as Windows' OpenSSH Client is already there (step 1).
 
@@ -983,14 +1145,14 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.44`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.45`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
 **From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
 
 ```
-🆕 windows-ssh v0.45 is available (you have v0.44).
+🆕 windows-ssh v0.46 is available (you have v0.45).
    What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
    Your ssh-config-menu, backups and scp history aren't touched.
 
@@ -1058,3 +1220,4 @@ The version shown in the menu title, with what changed in it.
 - v0.41 export writes the menu's hosts into .ssh\config in the standard Unix ssh format (the folder where your keys are)
 - v0.42 port= and jump= per entry available, used by every command and written to the export to config file as well
 - v0.43 import adds hosts from an ssh config file (yours or from Linux / macOS); any key name works
+- v0.45 scpm: Utility for *nix Linux and Mac scp and key management for Linux and macOS, sharing ssh-config-menu; example names made generic, does not provide the full functionality of main app because others like sshm - do a great job already. But sshm lacks scp and key management. https://github.com/gu1llaum-3/sshm

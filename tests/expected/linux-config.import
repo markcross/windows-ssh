@@ -1,0 +1,10 @@
+bastion#203.0.113.5#cane#id_ed25519_work#port=2200
+----- web#-#-#-
+web1#web1.example.com#fallback#id_ed25519_work#jump=bastion
+web2#web2.example.com#fallback#aws key.pem#/srv/app#jump=bastion
+----- Lab#-#-#-
+lab#lab#fallback#id_default
+keys: 
+skipped: Include ~/.ssh/config.d/* (not followed)
+skipped: Host *.internal staging (wildcards or several names)
+skipped: Match host foo
