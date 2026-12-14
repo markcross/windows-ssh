@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.38
+📡 windows-ssh Quick Connect Menu v0.39
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -155,7 +155,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.38`, and so does the second line of `ssh.ps1` itself (`# v0.38`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.39`, and so does the second line of `ssh.ps1` itself (`# v0.39`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -169,7 +169,7 @@ The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.38`, a
 | `%USERPROFILE%\ssh-config-menu.mldsa-noticed` | Created once, the first time the menu finds post-quantum key types, so the notice isn't repeated ([When ML-DSA arrives](#when-ml-dsa-arrives)) |
 | `%TEMP%\windows-ssh-server-check.txt` | The latest `kc` server check report, replaced each time ([Server check](#server-check-kc)) |
 | `%USERPROFILE%\ssh-config-menu.watch` | The baseline for `kw` (key watch): what was installed and released when you last saved a check ([Key watch](#key-watch-kw)) |
-| `%USERPROFILE%\ssh-config-menu.scp` | The last copy (`c`) and push (`p`) paths used for each host ([Copying files](#copying-files-from-a-host-scp)) |
+| `%USERPROFILE%\ssh-config-menu.scp` | Your recent copy (`c`) and push (`p`) paths: up to 9 per prompt, server paths per host and PC paths shared ([Copying files](#copying-files-from-a-host-scp)) |
 | `%USERPROFILE%\.ssh\` | Your keys (or the folder set on the `.ssh = ` line) |
 | `%USERPROFILE%\.ssh\deleted\<date_time>\` | Keys deleted from the key window, moved rather than erased |
 
@@ -546,7 +546,7 @@ This is the Windows equivalent of Linux's `ssh-copy-id`. The server needs a `sh`
 
 ### Copying files from a host (scp)
 
-`6c` copies files **from** entry 6's host **to** this PC. It asks for a source and a destination. Each is pre-filled with what you last used for that host, so repeating a copy is just Enter, Enter:
+`6c` copies files **from** entry 6's host **to** this PC. It asks for a source and a destination. Each prompt lists your recent paths (see [Recent paths](#recent-paths)), and Enter picks the most recent, so repeating a copy is just Enter, Enter:
 
 ```
 Enter the number of your choice: 6c
@@ -557,8 +557,16 @@ Enter the number of your choice: 6c
    Destination on this PC: Downloads\... is your Downloads folder; other paths are relative to C:\Users\you
      You can paste a path (Explorer: Shift+right-click, Copy as path) or drag a folder into this window.
 
-  Source       [/home/cane/*2026-11-01.log]:
-  Destination  [Downloads\wireshark\]:
+  Source (recent):
+    [1] enter a new path
+    [2] /home/cane/*2026-11-01.log   ← last used
+    [3] /home/cane/bin/*.sh
+  Source       [2]:
+  Destination (recent):
+    [1] enter a new path
+    [2] Downloads\wireshark\   ← last used
+    [3] Downloads\
+  Destination  [2]:
 
   Copy  cane@mdp:/home/cane/*2026-11-01.log
   to    C:\Users\you\Downloads\wireshark
@@ -602,7 +610,32 @@ You're then back at the menu, with the copy and the scp command shown under it.
 - The folder is created if it doesn't exist, but only after you answer `y` at `Copy?`. When it would be created, the check also lists similar folders that do exist, as ready-to-paste paths (e.g. `Downloads\wireshark\` for `Downloads\wiresharks\`), so the typo is easy to spot and fix with `n` then `6c`.
 - Files with the same name are overwritten.
 
-**Remembered values** are stored per `user@host` in `%USERPROFILE%\ssh-config-menu.scp`, one line per host, shared with `p` (`user@host#copySource#copyDestination#pushSource#pushDestination`). Any `#` in a path is stored as `%23` and `%` as `%25`, so they can't break the line format. They're saved even when a copy fails, so you can correct a typo and try again. Delete the file to forget them all.
+#### Recent paths
+
+Each of the four prompts (`c` source and destination, `p` source and destination) shows up to **9 recent paths**, newest first:
+
+```
+  Source (recent):
+    [1] enter a new path
+    [2] /home/user/scripts/batch_jobs/*.sh   ← last used
+    [3] /home/user/logs/*2026-12-01.log
+  Source       [2]:
+```
+
+| Type | Does |
+|---|---|
+| Enter | Use `[2]`, the most recent |
+| `1` | Type a new path (paste or drag also works) |
+| `2` … `10` | Reuse that path |
+| a path | Typed straight in also works. For a path that's just a number, pick `1` first |
+
+- **Server paths** (copy source, push destination) are kept **per host**, since each server has its own folders.
+- **PC paths** (copy destination, push source) are **shared by all hosts**, so `Downloads\wireshark\` is offered whichever server you copy from.
+- **Using a path again** moves it back to the top. When a tenth is added, the oldest is dropped.
+- **Paths are saved even when a copy or push fails or is cancelled at the check step,** so the path you just typed is offered first to correct.
+- **The first time,** before there's any history, `c` suggests the entry's start folder and `Downloads\`, and `p` suggests the entry's start folder (or `~/`) as the destination. `p` never suggests a source, so pressing Enter can't upload a whole folder by accident.
+
+They're stored in `%USERPROFILE%\ssh-config-menu.scp`: one line per host for its server paths, and one `*local*` line for the shared PC paths. `%`, `#` and `|` inside paths are stored as `%25`, `%23` and `%7C`, so they can't break the format. Older files, from before the lists, are read as they are, with each host's PC paths gathered into the shared list. Delete the file to forget them all.
 
 **Notes:**
 - It signs in with the entry's key, like connecting does. A password or passphrase prompt appears in the menu window.
@@ -611,7 +644,7 @@ You're then back at the menu, with the copy and the scp command shown under it.
 
 ### Pushing files to a host (scp)
 
-`6p` is the reverse of `6c`: it sends files **from** this PC **to** entry 6's host. The source and destination are again pre-filled with what you last used for that host:
+`6p` is the reverse of `6c`: it sends files **from** this PC **to** entry 6's host. The source and destination prompts list your [recent paths](#recent-paths) in the same way:
 
 ```
 Enter the number of your choice: 6p
@@ -624,8 +657,14 @@ Enter the number of your choice: 6p
    Destination on the host: an existing folder, e.g. ~/ or /home/user/uploads/
    Files with the same name on the host are overwritten.
 
-  Source       [Downloads\wireshark\*.pcap]:
-  Destination  [/home/cane/bin/]:
+  Source (recent):
+    [1] enter a new path
+    [2] Downloads\wireshark\*.pcap   ← last used
+  Source       [2]:
+  Destination (recent):
+    [1] enter a new path
+    [2] /home/cane/bin/   ← last used
+  Destination  [2]:
 
   Sending 2 file(s):
     C:\Users\you\Downloads\wireshark\capture1.pcap
@@ -809,14 +848,14 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.38`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.39`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
 **From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
 
 ```
-🆕 windows-ssh v0.39 is available (you have v0.38).
+🆕 windows-ssh v0.40 is available (you have v0.39).
    What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
    Your ssh-config-menu, backups and scp history aren't touched.
 
@@ -880,3 +919,4 @@ The version shown in the menu title, with what changed in it.
 - v0.28 kw shows where the OpenSSH release notes mention post-quantum keys
 - v0.30 Self-update from GitHub (standard install only), with the README shown afterwards
 - v0.36 kc checks every server and reports where a stronger key can be used
+- v0.39 c and p offer your 9 most recent paths per prompt
