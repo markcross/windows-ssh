@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.38
+# v0.39
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -9,7 +9,7 @@
 # from>. Every pull request bumps it, even README-only ones, so you can tell
 # which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.38"
+$Version = "0.39"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -1208,16 +1208,44 @@ if ($KeyMode) {
 }
 
 # --- Copy files from a host with scp (main menu <n>c) ---
-# The last paths used for each user@host are remembered in ssh-config-menu.scp,
-# one line per host:
-#   user@host#copySource#copyDestination#pushSource#pushDestination
-# (lines from before push existed have just the first three fields).
-# '#' and '%' inside the paths are stored URL-style as %23 and %25, so paths
-# can contain them (and spaces) without breaking the line format.
+# Up to 9 recent paths per prompt are remembered in ssh-config-menu.scp:
+#   user@host#copySources##pushDestinations   paths on that server, per host
+#   *local*#copyDestinations#pushSources      paths on this PC, shared by all hosts
+# Each field is a list, newest first, separated by "|". '%', '#' and '|' inside
+# a path are stored URL-style as %25, %23 and %7C, so paths can contain them
+# (and spaces) without breaking the format. Files from before the lists
+# existed (one path per field, PC paths per host) are still read.
 $ScpHistoryFile = "$ConfigFile.scp"
+$ScpSharedKey = "*local*"
+$RecentPathCount = 9
 
-function ConvertTo-HistoryField   { param($t) return (($t -replace '%', '%25') -replace '#', '%23') }
-function ConvertFrom-HistoryField { param($t) return (($t -replace '%23', '#') -replace '%25', '%') }
+function ConvertTo-HistoryField   { param($t) return ((($t -replace '%', '%25') -replace '#', '%23') -replace '\|', '%7C') }
+function ConvertFrom-HistoryField { param($t) return ((($t -replace '%7C', '|') -replace '%23', '#') -replace '%25', '%') }
+
+function ConvertTo-HistoryList {
+    param($list)
+    return ((@($list) | Where-Object { $_ } | ForEach-Object { ConvertTo-HistoryField "$_" }) -join '|')
+}
+function ConvertFrom-HistoryList {
+    param($text)
+    return @("$text" -split '\|' | Where-Object { $_ } | ForEach-Object { ConvertFrom-HistoryField $_ })
+}
+
+# Newest first, no repeats, at most $RecentPathCount.
+function Select-RecentPaths {
+    param($list)
+    $out = @()
+    foreach ($p in @($list)) {
+        if ($p -and $out -cnotcontains $p -and $out.Count -lt $RecentPathCount) { $out += $p }
+    }
+    return $out
+}
+
+# Puts $path at the top of $list (moving it if it's already there).
+function Add-RecentPath {
+    param($list, $path)
+    return (Select-RecentPaths (@($path) + @($list)))
+}
 
 # Escape a remote path for scp: backslash before anything that isn't a plain
 # path character, so spaces, '#', quotes etc. reach the server literally.
@@ -1254,25 +1282,35 @@ function Resolve-LocalPath {
     return $d.TrimEnd('\')
 }
 
+# Returns the lists for one host: Source / PushDestination (that server's
+# paths) and Destination / PushSource (this PC's paths, shared by all hosts).
 function Get-ScpHistory {
     param($target)
-    if (Test-Path -LiteralPath $ScpHistoryFile) {
-        foreach ($l in @(Get-Content -LiteralPath $ScpHistoryFile)) {
-            $parts = $l -split '#'
-            if (($parts.Count -eq 3 -or $parts.Count -eq 5) -and $parts[0] -eq $target) {
-                $rec = @{
-                    Source = (ConvertFrom-HistoryField $parts[1]); Destination = (ConvertFrom-HistoryField $parts[2])
-                    PushSource = ""; PushDestination = ""
-                }
-                if ($parts.Count -eq 5) {
-                    $rec.PushSource = ConvertFrom-HistoryField $parts[3]
-                    $rec.PushDestination = ConvertFrom-HistoryField $parts[4]
-                }
-                return $rec
-            }
+    $rec = @{ Source = @(); Destination = @(); PushSource = @(); PushDestination = @() }
+    if (-not (Test-Path -LiteralPath $ScpHistoryFile)) { return $rec }
+    $shared = $null
+    $allDest = @()
+    $allPushSource = @()
+    foreach ($l in @(Get-Content -LiteralPath $ScpHistoryFile)) {
+        $parts = $l -split '#'
+        if ($parts[0] -eq $ScpSharedKey -and $parts.Count -ge 3) { $shared = $parts; continue }
+        if ($parts.Count -ne 3 -and $parts.Count -ne 5) { continue }
+        $allDest += @(ConvertFrom-HistoryList $parts[2])
+        if ($parts.Count -eq 5) { $allPushSource += @(ConvertFrom-HistoryList $parts[3]) }
+        if ($parts[0] -eq $target) {
+            $rec.Source = @(ConvertFrom-HistoryList $parts[1])
+            if ($parts.Count -eq 5) { $rec.PushDestination = @(ConvertFrom-HistoryList $parts[4]) }
         }
     }
-    return $null
+    if ($shared) {
+        $rec.Destination = @(ConvertFrom-HistoryList $shared[1])
+        $rec.PushSource = @(ConvertFrom-HistoryList $shared[2])
+    } else {
+        # From before PC paths were shared: start from every host's PC paths.
+        $rec.Destination = @(Select-RecentPaths $allDest)
+        $rec.PushSource = @(Select-RecentPaths $allPushSource)
+    }
+    return $rec
 }
 
 function Save-ScpHistory {
@@ -1280,11 +1318,12 @@ function Save-ScpHistory {
     $out = @()
     if (Test-Path -LiteralPath $ScpHistoryFile) {
         foreach ($l in @(Get-Content -LiteralPath $ScpHistoryFile)) {
-            if (($l -split '#')[0] -ne $target) { $out += $l }
+            $key = ($l -split '#')[0]
+            if ($key -ne $target -and $key -ne $ScpSharedKey) { $out += $l }
         }
     }
-    $fields = @($rec.Source, $rec.Destination, $rec.PushSource, $rec.PushDestination) | ForEach-Object { ConvertTo-HistoryField "$_" }
-    $out += "$target#" + ($fields -join '#')
+    $out += "$target#$(ConvertTo-HistoryList $rec.Source)###$(ConvertTo-HistoryList $rec.PushDestination)"
+    $out += "$ScpSharedKey#$(ConvertTo-HistoryList $rec.Destination)#$(ConvertTo-HistoryList $rec.PushSource)"
     Set-Content -LiteralPath $ScpHistoryFile -Value $out
 }
 
@@ -1298,6 +1337,41 @@ function Read-PathField {
         if ($answer -eq "") { $answer = $default }
         if ($answer -eq "") {
             Write-Host "    ❌ $label is required. $hint" -ForegroundColor Red
+            continue
+        }
+        return $answer
+    }
+}
+
+# Prompt with the recent paths: [1] = type a new one, [2]... = reuse that one,
+# Enter = [2], the most recent. A path typed straight in works too (for one
+# that's just a number, pick 1 first). With no history yet, $suggested (if
+# any) is offered as [2] instead.
+function Read-RecentPath {
+    param($label, $recent, $hint, $suggested)
+    $list = @(@($recent) | Where-Object { $_ })
+    $mark = "   ← last used"
+    if ($list.Count -eq 0 -and $suggested) {
+        $list = @($suggested)
+        $mark = "   ← suggested"
+    }
+    if ($list.Count -eq 0) { return (Read-PathField $label "" $hint) }
+
+    Write-Host "  $label (recent):"
+    Write-Host "    [1] enter a new path"
+    for ($i = 0; $i -lt $list.Count; $i++) {
+        $note = if ($i -eq 0) { $mark } else { "" }
+        Write-Host ("    [{0}] {1}{2}" -f ($i + 2), $list[$i], $note)
+    }
+    while ($true) {
+        $answer = (Read-Host ("  {0,-12} [2]" -f $label)).Trim()
+        if ($answer -match '^"(.*)"$' -or $answer -match "^'(.*)'$") { $answer = $Matches[1] }
+        if ($answer -eq "") { return $list[0] }
+        if ($answer -eq "1") { return (Read-PathField $label "" $hint) }
+        if ($answer -match '^\d+$') {
+            $n = [int]$answer
+            if ($n -ge 2 -and $n -le $list.Count + 1) { return $list[$n - 2] }
+            Write-Host "    ❌ Enter 1 to $($list.Count + 1), or type a path." -ForegroundColor Red
             continue
         }
         return $answer
@@ -1358,17 +1432,10 @@ function Show-NearbyPaths {
 function Copy-FromHost {
     param($index, $entry)
     $target = "$($entry.Username)@$($entry.Host)"
-    $last = Get-ScpHistory $target
-
-    # Defaults: last used for this host; otherwise the entry's start folder
-    # (or the home folder) and Downloads.
-    if ($last) {
-        $defSource = $last.Source
-        $defDest = $last.Destination
-    } else {
-        $defSource = if ($entry.Folder) { ($entry.Folder.TrimEnd('/')) + "/*" } else { "" }
-        $defDest = "Downloads\"
-    }
+    $hist = Get-ScpHistory $target
+    # Suggested the first time, before there's any history: the entry's start
+    # folder, and Downloads.
+    $sugSource = if ($entry.Folder) { ($entry.Folder.TrimEnd('/')) + "/*" } else { "" }
 
     Write-Host "`n📥 Copy files from [$index] $target to this PC  (press Enter to accept the value shown)" -ForegroundColor Cyan
     Write-Host "   Source on the host: a file, a wildcard, or a folder ending in /" -ForegroundColor DarkGray
@@ -1376,16 +1443,15 @@ function Copy-FromHost {
     Write-Host "   Destination on this PC: Downloads\... is your Downloads folder; other paths are relative to $env:USERPROFILE" -ForegroundColor DarkGray
     Write-Host "     You can paste a path (Explorer: Shift+right-click, Copy as path) or drag a folder into this window.`n" -ForegroundColor DarkGray
 
-    $source = Read-PathField "Source" $defSource "e.g. /home/user/*.log"
-    $dest = Read-PathField "Destination" $defDest "e.g. Downloads\"
+    $source = Read-RecentPath "Source" $hist.Source "e.g. /home/user/*.log" $sugSource
+    $dest = Read-RecentPath "Destination" $hist.Destination "e.g. Downloads\" "Downloads\"
     $localDir = Resolve-LocalPath $dest
 
     # Remember what was typed even if the copy is then cancelled, so <n>c
-    # brings it back to correct.
-    if (-not $last) { $last = @{ PushSource = ""; PushDestination = "" } }
-    $last.Source = $source
-    $last.Destination = $dest
-    Save-ScpHistory $target $last
+    # brings it back (as the most recent) to correct.
+    $hist.Source = @(Add-RecentPath $hist.Source $source)
+    $hist.Destination = @(Add-RecentPath $hist.Destination $dest)
+    Save-ScpHistory $target $hist
 
     # Check step: show the full local path, where a folder typo shows up.
     $newDir = -not (Test-Path -LiteralPath $localDir)
@@ -1435,13 +1501,11 @@ function Send-ToHost {
     param($index, $entry)
     $target = "$($entry.Username)@$($entry.Host)"
     $rec = Get-ScpHistory $target
-    if (-not $rec) { $rec = @{ Source = ""; Destination = ""; PushSource = ""; PushDestination = "" } }
-
-    # No first-time source default: pressing Enter must never upload a whole folder.
-    $defSource = $rec.PushSource
-    if ($rec.PushDestination) { $defDest = $rec.PushDestination }
-    elseif ($entry.Folder) { $defDest = ($entry.Folder.TrimEnd('/')) + "/" }
-    else { $defDest = "~/" }
+    # No suggested source the first time: pressing Enter must never upload a
+    # whole folder. Suggested destination: the entry's start folder, or ~/.
+    $sugDest = if ($entry.Folder) { ($entry.Folder.TrimEnd('/')) + "/" } else { "~/" }
+    $firstAsk = $true
+    $defSource = ""
 
     Write-Host "`n📤 Push files from this PC to [$index] $target  (press Enter to accept the value shown)" -ForegroundColor Cyan
     Write-Host "   Source on this PC: a file, a wildcard, or a folder ending in \   (- to cancel)" -ForegroundColor DarkGray
@@ -1452,7 +1516,14 @@ function Send-ToHost {
     Write-Host "   Files with the same name on the host are overwritten.`n" -ForegroundColor DarkGray
 
     while ($true) {
-        $source = Read-PathField "Source" $defSource "e.g. Downloads\report.txt"
+        # First time round: the recent list. After "Nothing matches": the path
+        # just typed, to correct.
+        if ($firstAsk) {
+            $source = Read-RecentPath "Source" $rec.PushSource "e.g. Downloads\report.txt" ""
+            $firstAsk = $false
+        } else {
+            $source = Read-PathField "Source" $defSource "e.g. Downloads\report.txt"
+        }
         if ($source -eq "-") {
             Set-Status "Push cancelled." DarkGray
             return
@@ -1480,7 +1551,7 @@ function Send-ToHost {
         }
         break
     }
-    $dest = Read-PathField "Destination" $defDest "e.g. ~/"
+    $dest = Read-RecentPath "Destination" $rec.PushDestination "e.g. ~/" $sugDest
 
     if ($recursive) {
         Write-Host "`n  Sending the folder $localPath (with subfolders)"
@@ -1508,8 +1579,8 @@ function Send-ToHost {
     & scp @scpArgs
     $code = $LASTEXITCODE
 
-    $rec.PushSource = $source
-    $rec.PushDestination = $dest
+    $rec.PushSource = @(Add-RecentPath $rec.PushSource $source)
+    $rec.PushDestination = @(Add-RecentPath $rec.PushDestination $dest)
     Save-ScpHistory $target $rec
 
     if ($code -ne 0) {
