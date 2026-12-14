@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.42
+📡 windows-ssh Quick Connect Menu v0.43
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -45,7 +45,7 @@ Then brings up the following:
 After a number:  e edit   + insert above   - insert below   d delete
                   < up   > down   , top   . bottom
                   c copy from host   p push to host   i install a key on this host   kc check this host
-On its own:       x exit   REVERT undo last change   update   export
+On its own:       x exit   REVERT undo last change   update   export   import
                   ka add key   kl list keys   kw key watch   kc check servers
 
 Enter the number of your choice:
@@ -77,6 +77,7 @@ Enter the number of your choice:
 | `kw` | Key watch: check for new OpenSSH releases and key types since your last check | [Key watch](#key-watch-kw) |
 | `6kc` | Check just entry 6's server, shown on screen | [Server check](#server-check-kc) |
 | `kc` | Check all servers: which key types each accepts, and where a stronger key could be used. Report opens in Notepad | [Server check](#server-check-kc) |
+| `import` | Add hosts from an OpenSSH config file (yours, or one from Linux / macOS) | [Import](#import-from-an-ssh-config) |
 | `export` | Write your hosts into `%USERPROFILE%\.ssh\config` so `ssh <name>`, scp, VS Code and sshm can use them | [Export](#export-to-sshconfig) |
 | `update` | Check GitHub for a newer version now, and offer to install it (standard install only) | [Updating](#updating) |
 | `x` | Exit | |
@@ -156,7 +157,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.42`, and so does the second line of `ssh.ps1` itself (`# v0.42`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.43`, and so does the second line of `ssh.ps1` itself (`# v0.43`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -208,7 +209,7 @@ bluebottle#bluebottle#mark#id_ecdsa_2024-04-17
 ## Explanation
 
 First line .ssh path if customised - define here.
-Lines before host definitions (a key line is any line with no `#` that contains `id_` or `.pem`, e.g. `id_ecdsa_2024-04-17`, `2013_id_rsa`, `aws.pem`)
+Lines before host definitions (a key line is any line with no `#` other than the `.ssh =` line, e.g. `id_ecdsa_2024-04-17`, `2013_id_rsa`, `aws.pem`, `production_key`)
 Checks if each private file(s) exist
 If exists and not already loaded, it runs ssh-add to cache the passphrase
 So this block is your “key list” that the script automatically feeds into ssh-agent
@@ -379,7 +380,7 @@ Changes made in Notepad (the "Configure SSH Menu" option) aren't backed up.
   - **`ssh-rsa`** keys are fine. What OpenSSH deprecated is the old SHA-1 *signature* method of the same name, and RSA keys are signed with SHA-2 automatically.
   - Post-quantum **ML-DSA** types (CNSA 2.0) appear in this list automatically once your OpenSSH supports them; see [When ML-DSA arrives](#when-ml-dsa-arrives).
 - **Length:** set by the type (ed25519 256, P-256/P-384/P-521 by their curve, DSA 1024, ML-DSA its own size). Only `ssh-rsa` asks: 2048 / 3072 / 4096, default 4096. For `other`, type a length or press Enter for none.
-- **Name:** default `id_<type>_<date>`, e.g. `id_ecdsa384_2026-12-06`, `id_ed25519_2026-12-06` or `id_rsa4096_2026-12-06`. It must contain `id_` so the menu treats it as a key, and it can't already exist. If that name is already taken (e.g. a second key the same day), the next free one is suggested instead: `id_ecdsa384_2026-12-06_b`, then `_c`, …
+- **Name:** default `id_<type>_<date>`, e.g. `id_ecdsa384_2026-12-06`, `id_ed25519_2026-12-06` or `id_rsa4096_2026-12-06`. It can't already exist. If that name is already taken (e.g. a second key the same day), the next free one is suggested instead: `id_ecdsa384_2026-12-06_b`, then `_c`, …
 - **Comment:** default `<username>@<computer> <date>`
 - **Rounds:** default `100`. This is `ssh-keygen -a`: how many rounds of key derivation protect the passphrase in the key file. It works for every key type (it's about the file, not the algorithm), and `ssh-keygen`'s own default is 16. More rounds make a stolen key file much slower to brute-force, and make each unlock slower. Type any whole number from 1 to 10000; above 500 you get a warning that unlocking may take several seconds. It has no effect on a key without a passphrase.
 
@@ -816,6 +817,36 @@ Match all
 
 **On Linux or macOS:** copy everything from `# >>> windows-ssh` to `# <<< windows-ssh` into `~/.ssh/config` there, near the top. Copy the key files into `~/.ssh/` with the same names.
 
+## Import from an ssh config
+
+`import` reads an OpenSSH config file and adds its hosts to your menu. It can read your own `%USERPROFILE%\.ssh\config` (the default), or a config copied from a Linux or Mac, e.g. `Downloads\config`.
+
+**What it reads:**
+- **Each simple `Host` block becomes an entry:**
+  - `HostName`, `User` and `IdentityFile` (just the file name, since keys are looked up in your `.ssh` folder);
+  - `Port` → `port=`, and `ProxyJump` to another imported host → `jump=` with that host's alias.
+- **The menu's own export comments** restore aliases with spaces, start folders and the preload key list, so exporting then importing gives back what you had.
+- **`# ----- Label` comments and sshm `# Tags:` lines** become separators. Only a tag's first label counts, and a new separator starts only when it changes.
+- **Defaults:** settings at the top of the file, before any `Host`, and in a `Host *` block are used for anything a host doesn't set itself.
+- **Skipped, and listed in the preview:** wildcard or multi-name blocks (`Host *.internal`), `Match` blocks and `Include` lines. A `ProxyJump` to a host that isn't being imported is left out, with a note.
+
+**What it asks:**
+1. **The config file path.** Enter takes `%USERPROFILE%\.ssh\config`.
+2. **Nothing yet:** it first shows a preview of every line it would add, plus anything skipped or noted, such as a host with no `User`, for which your Windows username is used.
+3. **If you already have hosts:** `a` = add below yours, skipping any already there (same alias, or same user@host); `r` = replace yours; `b` = back.
+4. **Which keys to preload** with `.\ssh.ps1 add`:
+   ```
+   🔑 Keys used by the imported hosts. Which should .\ssh.ps1 add preload into ssh-agent?
+      [x]  1  id_ed25519_work              used by 6 host(s)
+      [x]  2  production_key               used by 3 host(s)
+      [ ]  3  old_rsa_key                  used by 1 host(s)   ⚠️ not found in C:\Users\you\.ssh
+      Type numbers to switch them on or off (e.g. 3, or 1 3), Enter to accept:
+   ```
+   Keys found in your `.ssh` folder start ticked. If the file came from the menu's export, its own key list is used instead. Copy any missing keys into `.ssh` first.
+5. **`Import (…)? (y/N)`.** It's saved like any other change: backed up first, so `REVERT` undoes it, and the export section is refreshed if you use it.
+
+**Key names:** any key name works in `ssh-config-menu`. A line without a `#` is a key, so names like `production_key` from a Linux config need no renaming.
+
 ## Using an AWS `.pem` key
 
 A `.pem` file from AWS is an ordinary private key with a different file extension, and the menu uses it like any other. AWS gives you only the private half; there's no `.pub` file.
@@ -857,7 +888,7 @@ ssh-keygen -y -f "$env:USERPROFILE\.ssh\aws-prod.pem" | Set-Content -Encoding as
 
 Use `Set-Content -Encoding ascii`, not `>`. In Windows PowerShell, `>` writes UTF-16, which ssh tools can't read. Without the `.pub`, `kl` shows the key as `aws-prod.pem  ?` with `no .pub file`, which is harmless.
 
-**5. Optional: add it to the key list.** Put `aws-prod.pem` on its own line near the top of `ssh-config-menu`. Its name contains `.pem`, so the menu recognises it as a key, and `.\ssh.ps1 add` loads it into ssh-agent. AWS keys have no passphrase, so this step is optional.
+**5. Optional: add it to the key list.** Put `aws-prod.pem` on its own line near the top of `ssh-config-menu`. Any line without a `#` is a key, so the menu recognises it, and `.\ssh.ps1 add` loads it into ssh-agent. AWS keys have no passphrase, so this step is optional.
 
 ### Problem notes
 
@@ -952,14 +983,14 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.42`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.43`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
 **From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
 
 ```
-🆕 windows-ssh v0.43 is available (you have v0.42).
+🆕 windows-ssh v0.44 is available (you have v0.43).
    What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
    Your ssh-config-menu, backups and scp history aren't touched.
 
@@ -1005,7 +1036,7 @@ It is way too complicated and easy to make a mistake and does not integrate "ssh
 
 "Well cook me a kipper for breakfast", you are sharp! This was legacy but I thought I would leave it as a README comprehension test :-)
 
-It used to be silently ignored because it doesn't start with `id_`. Key lines now only need to contain `id_` (or `.pem`) anywhere, so it is loaded into ssh-agent like the others. Remove the line if you don't want it loaded.
+It used to be silently ignored because it doesn't start with `id_`. Now any line without a `#` (other than the `.ssh =` line) is a key, so it is loaded into ssh-agent like the others. Remove the line if you don't want it loaded.
 
 I hope you find this an absolute time saver and a putty buster. I have nothing against putty, I just hate having to use Windows.
 
@@ -1026,3 +1057,4 @@ The version shown in the menu title, with what changed in it.
 - v0.39 c and p offer your 9 most recent paths per prompt
 - v0.41 export writes the menu's hosts into .ssh\config in the standard Unix ssh format (the folder where your keys are)
 - v0.42 port= and jump= per entry available, used by every command and written to the export to config file as well
+- v0.43 import adds hosts from an ssh config file (yours or from Linux / macOS); any key name works

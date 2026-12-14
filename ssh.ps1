@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.42
+# v0.43
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -9,7 +9,7 @@
 # from>. Every pull request bumps it, even README-only ones, so you can tell
 # which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.42"
+$Version = "0.43"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -48,7 +48,9 @@ function Read-Config {
             $dir = $Matches[1] -replace '\$env:USERPROFILE', $env:USERPROFILE
             $script:sshDir = $dir.Trim('"')
         }
-        elseif ($line -ne "" -and $line -notmatch '#' -and ($line -match '\.pem' -or $line -match 'id_')) {
+        # Key line: any other line without a '#' (host lines always have them),
+        # so any key file name works, e.g. id_ed25519_work, aws.pem, production_key.
+        elseif ($line -ne "" -and $line -notmatch '#' -and $line -notmatch '^\.ssh\s*=') {
             $script:privateKeys += $line
         }
         elseif ($line -ne "" -and $line -notmatch '^#' -and $line -match '^[^#]+(#[^#]+){3,6}$') {
@@ -727,7 +729,7 @@ function Show-MLDSANoticeOnce {
 function Test-KeyLine {
     param($line)
     $t = $line.Trim()
-    return ($t -ne "" -and $t -notmatch '#' -and ($t -match '\.pem' -or $t -match 'id_'))
+    return ($t -ne "" -and $t -notmatch '#' -and $t -notmatch '^\.ssh\s*=')
 }
 
 # One entry per key in $sshDir: found from *.pub files, plus private keys
@@ -921,11 +923,6 @@ function New-KeyPair {
         if ($name -eq "") { $name = $defaultName }
         if ($name -notmatch '^[A-Za-z0-9._-]+$') {
             Write-Host "    ❌ Use letters, numbers, . _ and - only." -ForegroundColor Red
-            continue
-        }
-        if ($name -notmatch 'id_') {
-            # ssh-config-menu only treats lines containing id_ (or .pem) as keys
-            Write-Host "    ❌ The name must contain id_ (e.g. id_ed25519_work) so the menu treats it as a key." -ForegroundColor Red
             continue
         }
         if ((Test-Path -LiteralPath "$sshDir\$name") -or (Test-Path -LiteralPath "$sshDir\$name.pub")) {
@@ -2077,6 +2074,234 @@ function Show-ServerCheck {
     Set-Status "🛡️ Server check report opened in Notepad ($file). $summary" Cyan
 }
 
+# --- Import from an OpenSSH config file (import) ---
+# Reads %USERPROFILE%\.ssh\config, or a config copied from Linux / macOS, and
+# turns each simple Host block into a menu entry:
+#   HostName, User, IdentityFile (file name only), Port -> port=,
+#   ProxyJump <imported Host> -> jump=<its alias>,
+#   "# windows-ssh: alias/folder/keys" comments (from our own export),
+#   "# ----- Label" comments and "# Tags:" lines -> separators.
+# Skipped, and listed: Host * / wildcard / multi-name blocks, Match blocks,
+# Include lines (not followed). Options before the first Host and in
+# "Host *" blocks are used as defaults for what a host block doesn't set.
+function Read-SshConfigFile {
+    param($path)
+    $blocks = @()
+    $skipped = @()
+    $keysComment = @()
+    $defaults = @{}
+    $cur = $null            # the block being read; @{ Kind = host / defaults / skip }
+    $pendingSep = ""        # separator to put before the next host
+    $currentTag = ""
+    foreach ($raw in @(Get-Content -LiteralPath $path)) {
+        $line = $raw.Trim()
+        if ($line -eq "") { continue }
+        if ($line.StartsWith("#")) {
+            $c = $line.TrimStart('#').Trim()
+            if ($c -match '^windows-ssh: keys (.*)$') { $keysComment = @($Matches[1] -split '\s+' | Where-Object { $_ }); continue }
+            if ($c -match '^windows-ssh: alias (.*)$' -and $cur -and $cur.Kind -eq "host") { $cur.Alias = $Matches[1].Trim(); continue }
+            if ($c -match '^windows-ssh: folder (.*)$' -and $cur -and $cur.Kind -eq "host") { $cur.Folder = $Matches[1].Trim(); continue }
+            if ($c -match '^-----') { $pendingSep = $c; $currentTag = ($c -replace '^-+', '' -replace '-+$', '').Trim(); continue }
+            if ($c -match '^(?i)Tags:\s*(.*)$') {
+                $tag = (($Matches[1] -split ',')[0]).Trim()
+                if ($tag -and $tag -ne $currentTag -and -not $pendingSep) { $pendingSep = "----- $tag" }
+                if ($tag) { $currentTag = $tag }
+                continue
+            }
+            continue
+        }
+        # "Keyword value" or "Keyword=value"
+        if ($line -notmatch '^(\S+?)(\s*=\s*|\s+)(.*)$') { continue }
+        $kw = $Matches[1].ToLower()
+        $val = $Matches[3].Trim()
+        if ($val -match '^"(.*)"$') { $val = $Matches[1] }
+
+        if ($kw -eq "host") {
+            $names = @($val -split '\s+' | Where-Object { $_ })
+            if ($names.Count -eq 1 -and $names[0] -eq "*") {
+                $cur = @{ Kind = "defaults" }
+            } elseif ($names.Count -ne 1 -or $val -match '[*?!]') {
+                $skipped += "Host $val (wildcards or several names)"
+                $cur = @{ Kind = "skip" }
+            } else {
+                $cur = @{ Kind = "host"; Name = $names[0]; Alias = $names[0]; Folder = ""; Opts = @{}; Sep = $pendingSep }
+                $pendingSep = ""
+                $blocks += $cur
+            }
+            continue
+        }
+        if ($kw -eq "match") {
+            if ($val -ne "all") { $skipped += "Match $val" }
+            $cur = @{ Kind = "skip" }
+            continue
+        }
+        if ($kw -eq "include") { $skipped += "Include $val (not followed)"; continue }
+        # First value wins, as in OpenSSH.
+        if (-not $cur -or $cur.Kind -eq "defaults") {
+            if ($null -eq $defaults[$kw]) { $defaults[$kw] = $val }
+        } elseif ($cur.Kind -eq "host") {
+            if ($null -eq $cur.Opts[$kw]) { $cur.Opts[$kw] = $val }
+        }
+    }
+    return @{ Blocks = $blocks; Skipped = $skipped; Keys = $keysComment; Defaults = $defaults }
+}
+
+# The file name from an IdentityFile value (~/.ssh/id_x, C:\...\id_x, %d/.ssh/id_x).
+function Get-KeyNameFromPath {
+    param($p)
+    if (-not $p) { return "" }
+    return (($p -replace '\\', '/') -split '/')[-1]
+}
+
+# Turns parsed blocks into menu entries (lines) plus notes for the preview.
+function ConvertFrom-SshConfigBlocks {
+    param($parsed)
+    $byName = @{}
+    foreach ($b in $parsed.Blocks) { if ($null -eq $byName[$b.Name]) { $byName[$b.Name] = $b } }
+    $entries = @()
+    $notes = @()
+    foreach ($b in $parsed.Blocks) {
+        $get = { param($k) if ($null -ne $b.Opts[$k]) { $b.Opts[$k] } else { $parsed.Defaults[$k] } }
+        $hostName = & $get "hostname"
+        if (-not $hostName) { $hostName = $b.Name }
+        $user = & $get "user"
+        if (-not $user) { $user = $env:USERNAME; $notes += "$($b.Name): no User, so $user is used" }
+        $key = Get-KeyNameFromPath (& $get "identityfile")
+        if (-not $key) { $key = "-"; $notes += "$($b.Name): no IdentityFile; set its key later with e" }
+        $port = & $get "port"
+        if ($port -eq "22") { $port = "" }
+        $jump = ""
+        $pj = & $get "proxyjump"
+        if ($pj -and $pj -ne "none") {
+            if ($null -ne $byName[$pj]) { $jump = $byName[$pj].Alias }
+            else { $notes += "$($b.Name): ProxyJump $pj isn't one of the imported hosts, so it's left out" }
+        }
+        $alias = ($b.Alias -replace '#', '')
+        $entries += @{ Sep = $b.Sep; Alias = $alias; Line = (ConvertTo-EntryLine $alias $hostName $user $key $b.Folder $port $jump); Key = $key; Target = "$user@$hostName" }
+    }
+    return @{ Entries = $entries; Notes = $notes }
+}
+
+# Asks which keys to preload. Starts ticked: the "# windows-ssh: keys" list if
+# the config has one, otherwise every key found in the .ssh folder.
+function Select-ImportKeys {
+    param($keyNames, $fromComment, $hostCounts)
+    $keys = @($keyNames | Where-Object { $_ -and $_ -ne "-" })
+    if ($keys.Count -eq 0) { return @() }
+    $ticked = @{}
+    foreach ($k in $keys) {
+        $found = Test-Path -LiteralPath "$sshDir\$k"
+        if ($fromComment.Count -gt 0) { $ticked[$k] = ($fromComment -contains $k) } else { $ticked[$k] = $found }
+    }
+    while ($true) {
+        Write-Host "`n🔑 Keys used by the imported hosts. Which should .\ssh.ps1 add preload into ssh-agent?" -ForegroundColor Cyan
+        for ($i = 0; $i -lt $keys.Count; $i++) {
+            $k = $keys[$i]
+            $box = if ($ticked[$k]) { "[x]" } else { "[ ]" }
+            $n = $hostCounts[$k]
+            $warn = if (Test-Path -LiteralPath "$sshDir\$k") { "" } else { "   ⚠️ not found in $sshDir" }
+            Write-Host ("   {0} {1,2}  {2,-28} used by {3} host(s){4}" -f $box, ($i + 1), $k, $n, $warn)
+        }
+        $answer = (Read-Host "   Type numbers to switch them on or off (e.g. 3, or 1 3), Enter to accept").Trim()
+        if ($answer -eq "") { break }
+        foreach ($t in ($answer -split '[\s,]+')) {
+            if ($t -match '^\d+$' -and [int]$t -ge 1 -and [int]$t -le $keys.Count) {
+                $k = $keys[[int]$t - 1]
+                $ticked[$k] = -not $ticked[$k]
+            }
+        }
+    }
+    return @($keys | Where-Object { $ticked[$_] })
+}
+
+function Invoke-Import {
+    Write-Host "`n📥 Import hosts from an OpenSSH config file" -ForegroundColor Cyan
+    Write-Host "   Your own $SshConfigFile, or a config copied from Linux / macOS (e.g. Downloads\config)." -ForegroundColor DarkGray
+    $pathIn = Read-PathField "Config file" $SshConfigFile "e.g. Downloads\config"
+    $path = if ($pathIn -eq $SshConfigFile) { $pathIn } else { Resolve-LocalPath $pathIn }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        Set-Status "❌ No file $path" Red
+        return
+    }
+    $parsed = Read-SshConfigFile $path
+    $conv = ConvertFrom-SshConfigBlocks $parsed
+    $entries = @($conv.Entries)
+    if ($entries.Count -eq 0) {
+        Set-Status "No Host entries to import from $path." Yellow
+        return
+    }
+
+    # Preview
+    Write-Host "`n   $($entries.Count) host(s) found in $($path):"
+    foreach ($e in $entries) {
+        if ($e.Sep) { Write-Host "     $($e.Sep)" -ForegroundColor DarkGray }
+        Write-Host "     $($e.Line)"
+    }
+    foreach ($s in $parsed.Skipped) { Write-Host "   Skipped: $s" -ForegroundColor DarkGray }
+    foreach ($n in $conv.Notes) { Write-Host "   Note: $n" -ForegroundColor Yellow }
+
+    # Add or replace
+    $existing = @(Build-MenuItems $hosts $sshDir | Where-Object { -not $_.IsSeparator })
+    $mode = "a"
+    if ($existing.Count -gt 0) {
+        Write-Host "`n   You have $($existing.Count) host(s) in the menu."
+        while ($true) {
+            $mode = (Read-Host "   a = add these below yours (skipping ones already there), r = replace yours, b = back to the menu").Trim().ToLower()
+            if ($mode -eq "a" -or $mode -eq "r") { break }
+            if ($mode -eq "b" -or $mode -eq "") { Set-Status "Import cancelled." DarkGray; return }
+            Write-Host "    ❌ Type a, r or b." -ForegroundColor Red
+        }
+    }
+    $toAdd = @()
+    $dupes = 0
+    foreach ($e in $entries) {
+        $same = @()
+        if ($mode -eq "a") { $same = @($existing | Where-Object { $_.Alias -eq $e.Alias -or "$($_.Username)@$($_.Host)" -eq $e.Target }) }
+        if ($same.Count -gt 0) { $dupes++ } else { $toAdd += $e }
+    }
+
+    # Keys to preload
+    $counts = @{}
+    foreach ($e in $toAdd) { if ($null -eq $counts[$e.Key]) { $counts[$e.Key] = 1 } else { $counts[$e.Key]++ } }
+    $keyNames = @(@($parsed.Keys) + @($toAdd | ForEach-Object { $_.Key }) | Select-Object -Unique)
+    foreach ($k in $keyNames) { if ($null -eq $counts[$k]) { $counts[$k] = 0 } }
+    $preload = @(Select-ImportKeys $keyNames $parsed.Keys $counts)
+
+    $summary = "$($toAdd.Count) to add"
+    if ($dupes -gt 0) { $summary += ", $dupes already in the menu (skipped)" }
+    if ($mode -eq "r") { $summary += ", replacing your $($existing.Count) host(s)" }
+    if (-not (Confirm-YesNo "Import ($summary)? (y/N)")) {
+        Set-Status "Import cancelled." DarkGray
+        return
+    }
+
+    # Write: keep the .ssh line, key lines and comments; add the new keys after
+    # the key list; drop host lines if replacing; then the imported entries.
+    $lines = @(Get-Content -LiteralPath $ConfigFile)
+    $out = @()
+    $at = 0
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $t = $lines[$i].Trim()
+        $isHost = ($t -ne "" -and $t -notmatch '^#' -and $t -match '^[^#]+(#[^#]+){3,6}$')
+        if ($mode -eq "r" -and $isHost) { continue }
+        $out += $lines[$i]
+        if (($t -match '^\.ssh\s*=' -and $at -eq 0) -or (Test-KeyLine $lines[$i])) { $at = $out.Count }
+    }
+    $newKeys = @($preload | Where-Object { $privateKeys -notcontains $_ })
+    $final = @()
+    for ($i = 0; $i -lt $out.Count; $i++) {
+        if ($i -eq $at) { $final += $newKeys }
+        $final += $out[$i]
+    }
+    if ($at -ge $out.Count) { $final += $newKeys }
+    foreach ($e in $toAdd) {
+        if ($e.Sep) { $final += "$($e.Sep)#-#-#-" }
+        $final += $e.Line
+    }
+    Write-Config $final
+    Set-Status "✅ Imported $($toAdd.Count) host(s) from $path$(if ($newKeys.Count) { "; added $($newKeys.Count) key(s) to the key list" }). REVERT undoes it." Green
+}
+
 # --- Self-update: only for the standard install, %USERPROFILE%\ssh.ps1 ---
 # Checked at start-up at most once a day (5 second timeout), or straight away
 # with "update". A copy run from anywhere else is never checked or replaced.
@@ -2252,7 +2477,7 @@ do {
     Write-Host "`nAfter a number:  e edit   + insert above   - insert below   d delete" -ForegroundColor DarkGray
     Write-Host "                  < up   > down   , top   . bottom" -ForegroundColor DarkGray
     Write-Host "                  c copy from host   p push to host   i install a key on this host   kc check this host" -ForegroundColor DarkGray
-    Write-Host "On its own:       x exit   REVERT undo last change   update   export" -ForegroundColor DarkGray
+    Write-Host "On its own:       x exit   REVERT undo last change   update   export   import" -ForegroundColor DarkGray
     Write-Host "                  ka add key   kl list keys   kw key watch   kc check servers" -ForegroundColor DarkGray
     if ($StatusText) {
         Write-Host "`n$StatusText" -ForegroundColor $StatusColor
@@ -2265,6 +2490,10 @@ do {
         $isValid = $false
         if ($choiceRaw -match '^x$') {
             $action = "exit"
+            $isValid = $true
+        }
+        elseif ($choiceRaw -match '^import$') {
+            $action = "import"
             $isValid = $true
         }
         elseif ($choiceRaw -match '^export$') {
@@ -2310,6 +2539,11 @@ do {
     if ($action -eq "exit") {
         Write-Host "`n👋 Exiting."
         break
+    }
+
+    if ($action -eq "import") {
+        try { Invoke-Import } catch { Set-Status "❌ Import failed: $($_.Exception.Message)" Red }
+        continue
     }
 
     if ($action -eq "export") {
