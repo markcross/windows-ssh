@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.40
+# v0.41
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -9,7 +9,7 @@
 # from>. Every pull request bumps it, even README-only ones, so you can tell
 # which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.40"
+$Version = "0.41"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -87,6 +87,7 @@ function Write-Config {
     Backup-Config
     Set-Content -LiteralPath $ConfigFile -Value $lines -Encoding $encoding -ErrorAction Stop
     Read-Config
+    Update-ExportIfPresent
 }
 
 function Restore-Config {
@@ -112,7 +113,148 @@ function Restore-Config {
     }
     Read-Config
     Set-Status "✅ Reverted to the version saved $when." Green
+    Update-ExportIfPresent
 }
+
+# --- Export to %USERPROFILE%\.ssh\config (export) ---
+# Writes the menu's hosts as standard OpenSSH Host blocks into a marked
+# section of ~/.ssh/config, so `ssh <name>`, scp, VS Code and sshm work from
+# any terminal. ssh-config-menu stays the master: only the section between the
+# markers is ever replaced, and once it exists it's refreshed after every
+# change made from the menu.
+# - Placed at the top: ssh uses the first value it finds for each setting, so
+#   these hosts' own User / IdentityFile must come before any `Host *` rules.
+# - Ends with `Match all`: anything already in the file after the section
+#   that wasn't inside a Host block applies to every host again.
+# - Written without a UTF-8 byte-order mark (Windows PowerShell's "UTF8"
+#   adds one, which OpenSSH reports as a bad option), using the Windows
+#   default encoding Get-Content reads it with.
+$SshConfigFile = "$env:USERPROFILE\.ssh\config"
+$ExportStartPrefix = "# >>> windows-ssh"
+$ExportStart = "# >>> windows-ssh: generated from ssh-config-menu. Change these hosts in the menu; edits here are replaced."
+$ExportEnd = "# <<< windows-ssh"
+
+# An alias as a Host name: no spaces or wildcard characters.
+function ConvertTo-ConfigHostName {
+    param($alias, $fallback)
+    $n = ($alias -replace '[^A-Za-z0-9._@-]', '-') -replace '-{2,}', '-'
+    $n = $n.Trim('-')
+    if (-not $n) { $n = $fallback }
+    return $n
+}
+
+function Get-ExportSection {
+    $out = @($ExportStart, "# Exported $(Get-Date -Format 'yyyy-MM-dd HH:mm') by windows-ssh v$Version")
+    if ($privateKeys.Count -gt 0) { $out += "# windows-ssh: keys $($privateKeys -join ' ')" }
+    $standardDir = ($sshDir -eq "$env:USERPROFILE\.ssh")
+    $used = @()
+    $tag = ""
+    $count = 0
+    foreach ($e in @(Build-MenuItems $hosts $sshDir)) {
+        if ($e.IsSeparator) {
+            # "----- Production" -> a comment, and the tag "Production" (sshm's
+            # "# Tags:" comment) for the hosts below it; "-----" alone clears it.
+            $out += ""
+            $out += "# $($e.Alias.Trim())"
+            $tag = ($e.Alias.Trim() -replace '^-+', '' -replace '-+$', '').Trim()
+            continue
+        }
+        $name = ConvertTo-ConfigHostName $e.Alias $e.Host
+        $base = $name
+        $k = 2
+        while ($used -contains $name) { $name = "$base-$k"; $k++ }
+        $used += $name
+
+        $key = if ($standardDir) { "~/.ssh/$($e.Keyname)" } else { "$sshDir\$($e.Keyname)" }
+        if ($key -match '\s') { $key = "`"$key`"" }
+        $out += ""
+        if ($tag) { $out += "# Tags: $tag" }
+        $out += "Host $name"
+        if ($name -ne $e.Alias) { $out += "    # windows-ssh: alias $($e.Alias)" }
+        $out += "    HostName $($e.Host)"
+        $out += "    User $($e.Username)"
+        $out += "    IdentityFile $key"
+        if ($e.Folder) { $out += "    # windows-ssh: folder $($e.Folder)" }
+        $count++
+    }
+    $out += ""
+    $out += "# Settings below this line apply to all hosts again."
+    $out += "Match all"
+    $out += $ExportEnd
+    return @{ Lines = $out; Count = $count; Names = $used }
+}
+
+function Test-ExportPresent {
+    if (-not (Test-Path -LiteralPath $SshConfigFile)) { return $false }
+    return (@(Get-Content -LiteralPath $SshConfigFile | Where-Object { $_.StartsWith($ExportStartPrefix) }).Count -gt 0)
+}
+
+# Writes the section: replaces an existing one in place, otherwise puts it at
+# the top of the file. Returns the section info (count, names).
+function Write-ExportSection {
+    $section = Get-ExportSection
+    $existing = @()
+    if (Test-Path -LiteralPath $SshConfigFile) {
+        $existing = @(Get-Content -LiteralPath $SshConfigFile)
+        Copy-Item -LiteralPath $SshConfigFile -Destination "$SshConfigFile.bak" -Force
+    } else {
+        $dir = Split-Path -Path $SshConfigFile -Parent
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    }
+    $start = -1
+    $end = -1
+    for ($i = 0; $i -lt $existing.Count; $i++) {
+        if ($start -lt 0 -and $existing[$i].StartsWith($ExportStartPrefix)) { $start = $i }
+        elseif ($start -ge 0 -and $existing[$i].Trim() -eq $ExportEnd) { $end = $i; break }
+    }
+    $out = @()
+    if ($start -ge 0 -and $end -gt $start) {
+        for ($i = 0; $i -lt $start; $i++) { $out += $existing[$i] }
+        $out += $section.Lines
+        for ($i = $end + 1; $i -lt $existing.Count; $i++) { $out += $existing[$i] }
+    } elseif ($start -ge 0) {
+        throw "found the start marker but not '$ExportEnd' in $SshConfigFile; fix the file by hand (a backup is in config.bak)"
+    } else {
+        $out += $section.Lines
+        if ($existing.Count -gt 0) { $out += ""; $out += $existing }
+    }
+    Set-Content -LiteralPath $SshConfigFile -Value $out -Encoding Default -ErrorAction Stop
+    return $section
+}
+
+# After any change from the menu: refresh the section if it has been exported
+# before. Never stops the menu; a problem shows as the status line.
+function Update-ExportIfPresent {
+    try {
+        if (Test-ExportPresent) { [void](Write-ExportSection) }
+    } catch {
+        Set-Status "⚠️ Couldn't refresh the export in $($SshConfigFile): $($_.Exception.Message)" Yellow
+    }
+}
+
+# The "export" command.
+function Invoke-Export {
+    $first = -not (Test-ExportPresent)
+    if ($first) {
+        Write-Host "`n📤 Export your menu hosts to $SshConfigFile" -ForegroundColor Cyan
+        Write-Host "   They're written as standard Host blocks in a marked section at the top of the file,"
+        Write-Host "   so ssh <name>, scp, VS Code and sshm can use them. Anything else in the file stays as it is,"
+        Write-Host "   and the file is backed up as config.bak first. After this, the section is refreshed"
+        Write-Host "   automatically whenever you change entries in the menu."
+        if (-not (Confirm-YesNo "Export now? (y/N)")) {
+            Set-Status "Export cancelled." DarkGray
+            return
+        }
+    }
+    $s = Write-ExportSection
+    Write-Host "`n✅ Exported $($s.Count) host(s) to $SshConfigFile. From any terminal:" -ForegroundColor Green
+    foreach ($n in ($s.Names | Select-Object -First 20)) { Write-Host "   ssh $n" }
+    if ($s.Names.Count -gt 20) { Write-Host "   ... and $($s.Names.Count - 20) more" }
+    Write-Host "`nPress Enter to return to the menu..."
+    [void](Read-Host)
+    Set-Status "✅ Exported $($s.Count) host(s) to $SshConfigFile (backup: config.bak)." Green
+}
+
 
 
 # --- Load all SSH keys ---
@@ -1971,7 +2113,7 @@ do {
     Write-Host "`nAfter a number:  e edit   + insert above   - insert below   d delete" -ForegroundColor DarkGray
     Write-Host "                  < up   > down   , top   . bottom" -ForegroundColor DarkGray
     Write-Host "                  c copy from host   p push to host   i install a key on this host   kc check this host" -ForegroundColor DarkGray
-    Write-Host "On its own:       x exit   REVERT undo last change   update" -ForegroundColor DarkGray
+    Write-Host "On its own:       x exit   REVERT undo last change   update   export" -ForegroundColor DarkGray
     Write-Host "                  ka add key   kl list keys   kw key watch   kc check servers" -ForegroundColor DarkGray
     if ($StatusText) {
         Write-Host "`n$StatusText" -ForegroundColor $StatusColor
@@ -1984,6 +2126,10 @@ do {
         $isValid = $false
         if ($choiceRaw -match '^x$') {
             $action = "exit"
+            $isValid = $true
+        }
+        elseif ($choiceRaw -match '^export$') {
+            $action = "export"
             $isValid = $true
         }
         elseif ($choiceRaw -match '^update$') {
@@ -2025,6 +2171,11 @@ do {
     if ($action -eq "exit") {
         Write-Host "`n👋 Exiting."
         break
+    }
+
+    if ($action -eq "export") {
+        try { Invoke-Export } catch { Set-Status "❌ Export failed: $($_.Exception.Message)" Red }
+        continue
     }
 
     if ($action -eq "update") {
