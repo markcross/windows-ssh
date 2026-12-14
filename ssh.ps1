@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.41
+# v0.42
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -9,7 +9,7 @@
 # from>. Every pull request bumps it, even README-only ones, so you can tell
 # which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.41"
+$Version = "0.42"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -51,7 +51,7 @@ function Read-Config {
         elseif ($line -ne "" -and $line -notmatch '#' -and ($line -match '\.pem' -or $line -match 'id_')) {
             $script:privateKeys += $line
         }
-        elseif ($line -ne "" -and $line -notmatch '^#' -and $line -match '^[^#]+(#[^#]+){3,4}$') {
+        elseif ($line -ne "" -and $line -notmatch '^#' -and $line -match '^[^#]+(#[^#]+){3,6}$') {
             $script:hosts += @{ Text = $line; LineNo = $lineNo }
         }
     }
@@ -143,10 +143,71 @@ function ConvertTo-ConfigHostName {
     return $n
 }
 
+# Menu alias -> Host name in .ssh\config, computed exactly as the export
+# names them (same order, same de-duplication).
+function Get-ConfigHostNameMap {
+    $map = @{}
+    $used = @()
+    foreach ($e in @(Build-MenuItems $hosts $sshDir)) {
+        if ($e.IsSeparator) { continue }
+        $name = ConvertTo-ConfigHostName $e.Alias $e.Host
+        $base = $name
+        $k = 2
+        while ($used -contains $name) { $name = "$base-$k"; $k++ }
+        $used += $name
+        if ($null -eq $map[$e.Alias]) { $map[$e.Alias] = $name }
+    }
+    return $map
+}
+
+# The -J value for an entry, or "" for none. Follows jump= from entry to
+# entry, stopping with an error on a missing alias or a loop.
+# - Exported to .ssh\config: just the jump host's Host name. ssh reads that
+#   block (its own key, port and any further ProxyJump) from the config.
+# - Not exported: the whole chain as user@host[:port], outermost first. ssh
+#   then signs in to the jump hosts with your ssh-agent keys.
+function Get-JumpSpec {
+    param($entry)
+    if (-not $entry.Jump) { return "" }
+    $items = @(Build-MenuItems $hosts $sshDir | Where-Object { -not $_.IsSeparator })
+    $chain = @()
+    $seen = @($entry.Alias)
+    $cur = $entry
+    while ($cur.Jump) {
+        $next = $null
+        foreach ($i in $items) { if ($i.Alias -eq $cur.Jump) { $next = $i; break } }
+        if (-not $next) { throw "jump=$($cur.Jump) on '$($cur.Alias)' isn't the alias of a menu entry" }
+        if ($seen -contains $next.Alias) { throw "jump loop: $((@($seen) + $next.Alias) -join ' -> ')" }
+        $seen += $next.Alias
+        $hop = "$($next.Username)@$($next.Host)"
+        if ($next.Port) { $hop += ":$($next.Port)" }
+        $chain = @($hop) + $chain
+        $cur = $next
+    }
+    if (Test-ExportPresent) {
+        $names = Get-ConfigHostNameMap
+        return $names[$entry.Jump]
+    }
+    return ($chain -join ',')
+}
+
+# Extra ssh / scp arguments for an entry's port and jump.
+function Get-SshExtraArgs {
+    param($entry, [switch]$Scp)
+    $a = @()
+    if ($entry.Port) {
+        if ($Scp) { $a += @("-P", $entry.Port) } else { $a += @("-p", $entry.Port) }
+    }
+    $j = Get-JumpSpec $entry
+    if ($j) { $a += @("-J", $j) }
+    return $a
+}
+
 function Get-ExportSection {
     $out = @($ExportStart, "# Exported $(Get-Date -Format 'yyyy-MM-dd HH:mm') by windows-ssh v$Version")
     if ($privateKeys.Count -gt 0) { $out += "# windows-ssh: keys $($privateKeys -join ' ')" }
     $standardDir = ($sshDir -eq "$env:USERPROFILE\.ssh")
+    $names = Get-ConfigHostNameMap
     $used = @()
     $tag = ""
     $count = 0
@@ -174,7 +235,13 @@ function Get-ExportSection {
         $out += "    HostName $($e.Host)"
         $out += "    User $($e.Username)"
         $out += "    IdentityFile $key"
+        if ($e.Port) { $out += "    Port $($e.Port)" }
+        if ($e.Jump) {
+            if ($null -ne $names[$e.Jump]) { $out += "    ProxyJump $($names[$e.Jump])" }
+            else { $out += "    # windows-ssh: jump=$($e.Jump) isn't the alias of a menu entry" }
+        }
         if ($e.Folder) { $out += "    # windows-ssh: folder $($e.Folder)" }
+        if ($e.Problem) { $out += "    # windows-ssh: problem: $($e.Problem)" }
         $count++
     }
     $out += ""
@@ -316,9 +383,29 @@ function Build-MenuItems {
     $items = @()
     for ($h = 0; $h -lt $hosts.Count; $h++) {
         $parts = $hosts[$h].Text -split '#'
-        if ($parts.Count -eq 4 -or $parts.Count -eq 5) {
+        if ($parts.Count -ge 4 -and $parts.Count -le 7) {
+            # After Alias#Host#Username#Keyname, in any order: a start folder,
+            # port=<n> and jump=<alias of another entry>. Anything wrong is
+            # kept in Problem, shown on the menu line, and blocks connecting.
             $folder = ""
-            if ($parts.Count -eq 5) { $folder = $parts[4].Trim() }
+            $port = ""
+            $jump = ""
+            $problem = ""
+            for ($f = 4; $f -lt $parts.Count; $f++) {
+                $v = $parts[$f].Trim()
+                if ($v -match '^(?i)port=(.*)$') {
+                    if ($port) { $problem = "port= is given twice" }
+                    $port = $Matches[1].Trim()
+                    if ($port -notmatch '^\d{1,5}$' -or [int]$port -lt 1 -or [int]$port -gt 65535) { $problem = "port must be a number from 1 to 65535" }
+                } elseif ($v -match '^(?i)jump=(.*)$') {
+                    if ($jump) { $problem = "jump= is given twice" }
+                    $jump = $Matches[1].Trim()
+                    if (-not $jump) { $problem = "jump= has no alias" }
+                } else {
+                    if ($folder) { $problem = "more than one folder" }
+                    $folder = $v
+                }
+            }
             $items += @{
                 Alias    = $parts[0]
                 Host     = $parts[1]
@@ -326,6 +413,9 @@ function Build-MenuItems {
                 Keyname  = $parts[3]
                 KeyPath  = "$sshDir\$($parts[3])"
                 Folder   = $folder
+                Port     = $port
+                Jump     = $jump
+                Problem  = $problem
                 HostIdx  = $h
                 # An alias starting with ----- makes this entry a separator line
                 IsSeparator = ($parts[0] -match '^-----')
@@ -377,11 +467,52 @@ function Read-Field {
     }
 }
 
+# An entry's line: folder, port (unless 22) and jump only when set, in that order.
+function ConvertTo-EntryLine {
+    param($alias, $hostName, $userName, $keyName, $folder, $port, $jump)
+    $line = "$alias#$hostName#$userName#$keyName"
+    if ($folder) { $line += "#$folder" }
+    if ($port -and $port -ne "22") { $line += "#port=$port" }
+    if ($jump) { $line += "#jump=$jump" }
+    return $line
+}
+
+function Read-PortField {
+    param($current)
+    $shown = if ($current) { $current } else { "22" }
+    while ($true) {
+        $answer = (Read-Host ("  {0,-8} [{1}]" -f "Port", $shown)).Trim()
+        if ($answer -eq "") { return "$current" }
+        if ($answer -eq "-" -or $answer -eq "22") { return "" }
+        if ($answer -match '^\d{1,5}$' -and [int]$answer -ge 1 -and [int]$answer -le 65535) { return $answer }
+        Write-Host "    ❌ A number from 1 to 65535, or - for the default 22." -ForegroundColor Red
+    }
+}
+
+# Jump via: the alias of another (non-separator) menu entry, or none.
+function Read-JumpField {
+    param($current, $selfAlias)
+    $aliases = @(Build-MenuItems $hosts $sshDir | Where-Object { -not $_.IsSeparator -and $_.Alias -ne $selfAlias } | ForEach-Object { $_.Alias })
+    $shown = if ($current) { $current } else { "none" }
+    while ($true) {
+        $answer = (Read-Host ("  {0,-8} [{1}]" -f "Jump via", $shown)).Trim()
+        if ($answer -eq "") { return "$current" }
+        if ($answer -eq "-" -or $answer -eq "none") { return "" }
+        if ($answer -eq $selfAlias) {
+            Write-Host "    ❌ An entry can't jump via itself." -ForegroundColor Red
+            continue
+        }
+        $match = @($aliases | Where-Object { $_ -eq $answer })
+        if ($match.Count -gt 0) { return $match[0] }
+        Write-Host "    ❌ Not a menu alias. Choose one of: $($aliases -join ', ')  (or - for none)" -ForegroundColor Red
+    }
+}
+
 # Asks for each field, starting from $start's values; returns the config line.
 function Read-EntryFields {
     param($title, $start)
     Write-Host "`n$title  (press Enter to keep the value shown)" -ForegroundColor Cyan
-    Write-Host "    For Folder, type - to remove it.`n"
+    Write-Host "    For Folder, Port or Jump via, type - to remove it.`n"
 
     $alias    = Read-Field "Alias"    $start.Alias
     if ($alias -match '^-----') {
@@ -394,14 +525,14 @@ function Read-EntryFields {
     $userName = Read-Field "Username" $start.Username
     $keyName  = Read-Field "Key"      $start.Keyname
     $folder   = Read-Field "Folder"   $start.Folder -AllowClear
+    $port     = Read-PortField $start.Port
+    $jump     = Read-JumpField $start.Jump $alias
 
     if (-not (Test-Path "$sshDir\$keyName")) {
         Write-Host "`n  ⚠️ Key file not found: $sshDir\$keyName" -ForegroundColor Yellow
     }
 
-    $newLine = "$alias#$hostName#$userName#$keyName"
-    if ($folder) { $newLine += "#$folder" }
-    return $newLine
+    return (ConvertTo-EntryLine $alias $hostName $userName $keyName $folder $port $jump)
 }
 
 function Edit-Entry {
@@ -1011,7 +1142,8 @@ function Install-PublicKey {
 
     $pubLine = Get-Content -LiteralPath $key.Public -TotalCount 1
     Write-Host ""
-    $output = @($pubLine | & ssh -i $entry.KeyPath $target $InstallKeyCommand)
+    $extra = @(Get-SshExtraArgs $entry)
+    $output = @($pubLine | & ssh -i $entry.KeyPath @extra $target $InstallKeyCommand)
 
     if ($output -contains "SSHPS1-ADDED") {
         Write-Host "✅ Added $($key.Name) to ~/.ssh/authorized_keys on $target" -ForegroundColor Green
@@ -1027,7 +1159,7 @@ function Install-PublicKey {
 
     # Prove the new key works on its own before offering to switch to it.
     Write-Host "`n🔎 Testing sign-in with $($key.Name) only (it may ask for its passphrase)..."
-    $test = @(& ssh -i $key.Private -o IdentitiesOnly=yes -o PreferredAuthentications=publickey $target echo SSHPS1-OK)
+    $test = @(& ssh -i $key.Private -o IdentitiesOnly=yes -o PreferredAuthentications=publickey @extra $target echo SSHPS1-OK)
     if (-not ($test -contains "SSHPS1-OK")) {
         Write-Host "`nPress Enter to continue..."
         [void](Read-Host)
@@ -1643,7 +1775,7 @@ function Copy-FromHost {
 
     # A source ending in / copies the whole folder (recursive). A wildcard
     # copies matching files only; folders it matches are skipped by scp.
-    $scpArgs = @("-i", $entry.KeyPath)
+    $scpArgs = @("-i", $entry.KeyPath) + @(Get-SshExtraArgs $entry -Scp)
     if ($source.EndsWith("/")) { $scpArgs += "-r" }
     # No trailing \ on the folder: with a space in the path, Windows PowerShell
     # quotes it and \" would be read as an escaped quote. The folder exists, so
@@ -1737,12 +1869,13 @@ function Send-ToHost {
         return
     }
 
-    $scpArgs = @("-i", $entry.KeyPath)
+    $extraScp = @(Get-SshExtraArgs $entry -Scp)
+    $scpArgs = @("-i", $entry.KeyPath) + $extraScp
     if ($recursive) { $scpArgs += "-r" }
     $scpArgs += $items
     $scpArgs += "$($target):$(ConvertTo-ScpRemotePath $dest)"
     if ($items.Count -gt 3) {
-        $cmdText = "scp -i $($entry.KeyPath) <$($items.Count) files> $($target):$dest"
+        $cmdText = "scp -i $($entry.KeyPath) $($extraScp -join ' ') <$($items.Count) files> $($target):$dest"
     } else {
         $cmdText = "scp " + (($scpArgs | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' ')
     }
@@ -1781,7 +1914,8 @@ function Get-ServerInfo {
     $target = "$($entry.Username)@$($entry.Host)"
     $lines = @()
     try {
-        $lines = @(& ssh -vv -o BatchMode=yes -o ConnectTimeout=5 -i $entry.KeyPath $target exit 2>&1 | ForEach-Object { "$_" })
+        $extra = @(Get-SshExtraArgs $entry)
+        $lines = @(& ssh -vv -o BatchMode=yes -o ConnectTimeout=5 -i $entry.KeyPath @extra $target exit 2>&1 | ForEach-Object { "$_" })
     } catch {
         return @{ Error = $_.Exception.Message }
     }
@@ -2091,6 +2225,11 @@ do {
         $target = "{0}@{1}" -f $entry.Username, $entry.Host
         if ($entry.Folder) { $target += ":" + $entry.Folder }
         $line = "[{0}] {1} ({2}) [key: {3}]" -f $i, $target, $entry.Alias, $entry.Keyname
+        $via = @()
+        if ($entry.Port) { $via += "port $($entry.Port)" }
+        if ($entry.Jump) { $via += "via $($entry.Jump)" }
+        if ($via.Count -gt 0) { $line += " [$($via -join ', ')]" }
+        if ($entry.Problem) { $line += "  ⚠️ $($entry.Problem): fix with $($i)e" }
         $lines += $line
         if (-not $entry.IsSeparator -and $line.Length -gt $width) { $width = $line.Length }
     }
@@ -2211,6 +2350,10 @@ do {
             Set-Status "[$choice] is a separator line, not a host." DarkGray
             continue
         }
+        if ($entry -and $entry.Problem -and ($action -eq "c" -or $action -eq "p" -or $action -eq "i" -or $action -eq "kc-one")) {
+            Set-Status "❌ [$choice]: $($entry.Problem). Fix it with $($choice)e." Red
+            continue
+        }
         try {
             switch ($action) {
                 "revert" { Restore-Config }
@@ -2228,7 +2371,7 @@ do {
                 "."      { Move-Entry $choice ($hosts.Count - 1) }
             }
         } catch {
-            Set-Status "❌ Couldn't save: $($_.Exception.Message)" Red
+            Set-Status "❌ $($_.Exception.Message)" Red
         }
         continue
     }
@@ -2246,6 +2389,20 @@ do {
         Set-Status "[$choice] is a separator line, not a host." DarkGray
         continue
     }
+    if ($selected.Problem) {
+        Set-Status "❌ [$choice]: $($selected.Problem). Fix it with $($choice)e." Red
+        continue
+    }
+    try {
+        $extraText = (@(Get-SshExtraArgs $selected) -join ' ')
+    } catch {
+        Set-Status "❌ [$choice]: $($_.Exception.Message). Fix it with $($choice)e." Red
+        continue
+    }
+    if ($extraText) { $extraText = " $extraText" }
+    $viaText = ""
+    if ($selected.Port) { $viaText += " on port $($selected.Port)" }
+    if ($selected.Jump) { $viaText += " via $($selected.Jump)" }
     $keyPath = $selected.KeyPath
     $user = $selected.Username
     $targetHost = $selected.Host
@@ -2258,11 +2415,11 @@ do {
         # after .bash_profile, so a 'cd' in the profile can't undo it, and aliases
         # defined there still work. It removes itself after running once.
         # '' is an escaped single quote; `$SHELL is expanded by the server, not PowerShell.
-        $sshCmd = "ssh -t -i `"$keyPath`" $user@$targetHost 'export PROMPT_COMMAND=''cd $folder; unset PROMPT_COMMAND''; exec `$SHELL -l'"
-        $connectMsg = "🚀 Opened a new window connecting to $user@$targetHost and changing to $folder"
+        $sshCmd = "ssh -t -i `"$keyPath`"$extraText $user@$targetHost 'export PROMPT_COMMAND=''cd $folder; unset PROMPT_COMMAND''; exec `$SHELL -l'"
+        $connectMsg = "🚀 Opened a new window connecting to $user@$targetHost$viaText and changing to $folder"
     } else {
-        $sshCmd = "ssh -i `"$keyPath`" $user@$targetHost"
-        $connectMsg = "🚀 Opened a new window connecting to $user@$targetHost"
+        $sshCmd = "ssh -i `"$keyPath`"$extraText $user@$targetHost"
+        $connectMsg = "🚀 Opened a new window connecting to $user@$targetHost$viaText"
     }
 
     Start-Process powershell.exe -ArgumentList "-NoExit", "-Command", $sshCmd
