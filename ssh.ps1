@@ -1,5 +1,5 @@
 ﻿# ssh.ps1 — SSH Key Launcher (with alias support and menu)
-# v0.43
+# v0.44
 # https://github.com/markcross/windows-ssh
 
 #   wt.exe powershell -NoExit -File "C:\Users\mark.cross\ssh.ps1"
@@ -9,7 +9,7 @@
 # from>. Every pull request bumps it, even README-only ones, so you can tell
 # which change your copy includes.
 # Keep the "# vX.XX" line at the top of the file the same.
-$Version = "0.43"
+$Version = "0.44"
 
 $ConfigFile = "$env:USERPROFILE\ssh-config-menu"
 
@@ -258,6 +258,17 @@ function Test-ExportPresent {
     return (@(Get-Content -LiteralPath $SshConfigFile | Where-Object { $_.StartsWith($ExportStartPrefix) }).Count -gt 0)
 }
 
+# Keeps the last $BackupCount copies of .ssh\config before each write:
+# config.bak.1 (newest) .. config.bak.10 (oldest), like Backup-Config.
+function Backup-SshConfig {
+    for ($i = $BackupCount - 1; $i -ge 1; $i--) {
+        if (Test-Path -LiteralPath "$SshConfigFile.bak.$i") {
+            Move-Item -LiteralPath "$SshConfigFile.bak.$i" -Destination "$SshConfigFile.bak.$($i + 1)" -Force
+        }
+    }
+    Copy-Item -LiteralPath $SshConfigFile -Destination "$SshConfigFile.bak.1" -Force
+}
+
 # Writes the section: replaces an existing one in place, otherwise puts it at
 # the top of the file. Returns the section info (count, names).
 function Write-ExportSection {
@@ -265,7 +276,7 @@ function Write-ExportSection {
     $existing = @()
     if (Test-Path -LiteralPath $SshConfigFile) {
         $existing = @(Get-Content -LiteralPath $SshConfigFile)
-        Copy-Item -LiteralPath $SshConfigFile -Destination "$SshConfigFile.bak" -Force
+        Backup-SshConfig
     } else {
         $dir = Split-Path -Path $SshConfigFile -Parent
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
@@ -282,7 +293,7 @@ function Write-ExportSection {
         $out += $section.Lines
         for ($i = $end + 1; $i -lt $existing.Count; $i++) { $out += $existing[$i] }
     } elseif ($start -ge 0) {
-        throw "found the start marker but not '$ExportEnd' in $SshConfigFile; fix the file by hand (a backup is in config.bak)"
+        throw "found the start marker but not '$ExportEnd' in $SshConfigFile; fix the file by hand (the last backup is config.bak.1)"
     } else {
         $out += $section.Lines
         if ($existing.Count -gt 0) { $out += ""; $out += $existing }
@@ -308,7 +319,7 @@ function Invoke-Export {
         Write-Host "`n📤 Export your menu hosts to $SshConfigFile" -ForegroundColor Cyan
         Write-Host "   They're written as standard Host blocks in a marked section at the top of the file,"
         Write-Host "   so ssh <name>, scp, VS Code and sshm can use them. Anything else in the file stays as it is,"
-        Write-Host "   and the file is backed up as config.bak first. After this, the section is refreshed"
+        Write-Host "   and the file is backed up as config.bak.1 first (the last 10 are kept). After this, the section is refreshed"
         Write-Host "   automatically whenever you change entries in the menu."
         if (-not (Confirm-YesNo "Export now? (y/N)")) {
             Set-Status "Export cancelled." DarkGray
@@ -321,7 +332,7 @@ function Invoke-Export {
     if ($s.Names.Count -gt 20) { Write-Host "   ... and $($s.Names.Count - 20) more" }
     Write-Host "`nPress Enter to return to the menu..."
     [void](Read-Host)
-    Set-Status "✅ Exported $($s.Count) host(s) to $SshConfigFile (backup: config.bak)." Green
+    Set-Status "✅ Exported $($s.Count) host(s) to $SshConfigFile (backup: config.bak.1)." Green
 }
 
 

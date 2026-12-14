@@ -34,7 +34,7 @@ I just HIT return and it shows the keys currently cached in ssh-agent. To load t
 Then brings up the following:
 
 ```
-📡 windows-ssh Quick Connect Menu v0.43
+📡 windows-ssh Quick Connect Menu v0.44
 [0] mark.cross@ezPR (Bastion as mark.cross) [key: id_ecdsa_2024-04-17]
 [1] mark@192.168.165.10 (JumpBox) [key: id_ecdsa_2024-04-17]
 [2] mark@ezPR (PRIMARY Bastion) [key: id_ecdsa_2024-04-17]
@@ -157,7 +157,7 @@ Using an AWS `.pem` key? See [Using an AWS `.pem` key](#using-an-aws-pem-key) fo
 
 ### Version number
 
-The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.43`, and so does the second line of `ssh.ps1` itself (`# v0.43`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
+The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.44`, and so does the second line of `ssh.ps1` itself (`# v0.44`), so you can check a file without running it. The number after `0.` is the pull request it came from (every pull request bumps it, even README-only ones), so it tells you which change your copy includes. Compare it with the [pull requests](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged) to see what's new since.
 
 ### Files the menu uses
 
@@ -166,7 +166,7 @@ The menu title shows the version, e.g. `windows-ssh Quick Connect Menu v0.43`, a
 | `%USERPROFILE%\ssh.ps1` | The script |
 | `%USERPROFILE%\ssh.ps1.previous` | The version replaced by the last in-menu update, so you can go back ([Updating](#updating)) |
 | `%USERPROFILE%\.ssh\config` | Standard OpenSSH config. `export` writes your hosts into a marked section; the rest is yours ([Export](#export-to-sshconfig)) |
-| `%USERPROFILE%\.ssh\config.bak` | The config as it was before the last export or refresh |
+| `%USERPROFILE%\.ssh\config.bak.1` … `.bak.10` | The last 10 versions of the config, newest first, made before each export or refresh. A single `config.bak` left by v0.43 or earlier isn't used any more and can be deleted |
 | `%USERPROFILE%\ssh-config-menu.update-check` | The date of the last automatic update check (once a day) |
 | `%USERPROFILE%\ssh-config-menu` | Your key list and menu entries ([format](#ssh-config-menu)) |
 | `%USERPROFILE%\ssh-config-menu.bak.1` … `.bak.10` | The last 10 versions of `ssh-config-menu`, newest first, made before each change from the menu ([Backups and REVERT](#backups-and-revert)) |
@@ -807,7 +807,7 @@ Match all
 - **Start folder and key list:** kept as `# windows-ssh:` comments. ssh ignores them.
 
 **How it fits into your file:**
-- **Only the section between `# >>> windows-ssh` and `# <<< windows-ssh` is ever written.** Anything else in the file stays exactly as it was, and the file is copied to `config.bak` before every write.
+- **Only the section between `# >>> windows-ssh` and `# <<< windows-ssh` is ever written.** Anything else in the file stays exactly as it was, and the file is copied to `config.bak.1` before every write; the last 10 copies are kept (`config.bak.1` newest … `config.bak.10` oldest), like the menu's own backups.
 - **The section goes at the top of the file.** ssh uses the first value it finds for each setting, so these hosts' own user and key must come before any general `Host *` rules.
 - **It ends with `Match all`,** so any general settings already in your file below it still apply to every host.
 - **The file is written without a UTF-8 byte-order mark,** which OpenSSH would reject.
@@ -983,14 +983,14 @@ The format is explained under [ssh-config-menu](#ssh-config-menu).
 
 You can type `./ssh` and press **Tab**; Windows completes it to `.\ssh.ps1`. Run `.\ssh.ps1 add` again whenever your keys aren't loaded, e.g. after adding a new key line.
 
-**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.43`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
+**Check you're on the latest version:** the menu title shows it, e.g. `windows-ssh Quick Connect Menu v0.44`. Compare it with the latest merged [pull request](https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged).
 
 ### Updating
 
 **From the menu (easiest).** If you run the standard install, `%USERPROFILE%\ssh.ps1`, the menu checks GitHub for a newer version at start-up, **at most once a day** with a 5-second timeout:
 
 ```
-🆕 windows-ssh v0.44 is available (you have v0.43).
+🆕 windows-ssh v0.45 is available (you have v0.44).
    What's new: https://github.com/markcross/windows-ssh/pulls?q=is%3Apr+is%3Amerged
    Your ssh-config-menu, backups and scp history aren't touched.
 
