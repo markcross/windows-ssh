@@ -1,0 +1,13 @@
+﻿.ssh = "$env:USERPROFILE\.ssh\"
+id_ecdsa_2024-04-17
+2013_id_rsa
+Bastion as cane.admin#mdp#cane.admin#id_ecdsa_2024-04-17
+JumpBox#198.51.100.37#cane#id_ecdsa_2024-04-17
+----- Production#-#-#-
+bluebottle#bluebottle#cane#id_ecdsa_2024-04-17#/var/www#port=2222
+app server#app01#cane#id_ecdsa_2024-04-17#/var/www#port=2222#jump=JumpBox
+app server#app02#cane#2013_id_rsa#jump=app server
+deep#db01#cane#2013_id_rsa#jump=nowhere
+-----#-#-#-
+bad port#mdp2#cane#id_ecdsa_2024-04-17#port=99999
+*weird* name!#mdp3#cane#id_ecdsa_2024-04-17#PORT=22

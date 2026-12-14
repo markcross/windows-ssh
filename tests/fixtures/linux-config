@@ -1,0 +1,37 @@
+# Settings for everything
+ServerAliveInterval 30
+User fallback
+
+Include ~/.ssh/config.d/*
+
+Host bastion
+    HostName 203.0.113.5
+    User cane
+    IdentityFile ~/.ssh/id_ed25519_work
+    Port 2200
+
+# Tags: web, prod
+Host web1
+    HostName web1.example.com
+    ProxyJump bastion
+    IdentityFile %d/.ssh/id_ed25519_work
+
+Host web2
+    HostName=web2.example.com
+    ProxyJump bastion
+    # windows-ssh: folder /srv/app
+    IdentityFile "C:\Users\you\.ssh\aws key.pem"
+
+# ----- Lab
+Host lab
+    ProxyJump jumpy
+    Port 22
+
+Host *.internal staging
+    User nobody
+
+Match host foo
+    User bar
+
+Host *
+    IdentityFile ~/.ssh/id_default

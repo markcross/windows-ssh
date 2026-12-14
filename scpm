@@ -1,0 +1,1853 @@
+#!/usr/bin/env bash
+# scpm — scp and SSH key menu for Linux and macOS, the companion to ssh.ps1
+# v0.45
+# https://github.com/markcross/windows-ssh
+#
+# Uses the same ~/ssh-config-menu as windows-ssh (ssh.ps1), so the file can be
+# copied between a Windows PC and a Linux / macOS machine either way. scpm
+# doesn't connect (sshm or `ssh <name>` do that); it copies files with scp and
+# manages SSH keys. Run `scpm help` for the commands.
+
+# The version, the same number as ssh.ps1: 0.<pull request it came from>.
+# Keep the "# vX.XX" line at the top of the file the same.
+Version="0.45"
+
+if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+    echo "scpm needs bash 4 or newer (this is ${BASH_VERSION:-not bash})." >&2
+    echo "On macOS: brew install bash, then run scpm again." >&2
+    exit 1
+fi
+
+shopt -s extglob
+
+ConfigFile="$HOME/ssh-config-menu"
+SshConfigFile="$HOME/.ssh/config"
+ScpHistoryFile="$ConfigFile.scp"
+BackupCount=10          # .bak.1 (newest) .. .bak.10 (oldest)
+RecentPathCount=9
+# PC paths are stored under their own key, with 4 fields, so ssh.ps1 (which
+# keeps "*local*" for Windows paths) leaves this line alone, and the other way
+# round. Server paths (user@host lines) are shared by both.
+ScpLocalKey="*unix-local*"
+ScpWindowsKey="*local*"
+ExportStartPrefix="# >>> windows-ssh"
+ExportStart="# >>> windows-ssh: generated from ssh-config-menu. Change these hosts in the menu; edits here are replaced."
+ExportEnd="# <<< windows-ssh"
+RawUrl="https://raw.githubusercontent.com/markcross/windows-ssh/main/scpm"
+PQKeyPattern='(ml-?dsa|slh-?dsa|sphincs|falcon|fn-?dsa|xmss)'
+PQKexPattern='(mlkem|sntrup|kyber)'
+DefaultKdfRounds=100
+
+# --- Output ---
+if [ -t 1 ]; then
+    C_RED=$'\e[31m'; C_GREEN=$'\e[32m'; C_YELLOW=$'\e[33m'; C_CYAN=$'\e[36m'; C_DIM=$'\e[90m'; C_OFF=$'\e[0m'
+else
+    C_RED=""; C_GREEN=""; C_YELLOW=""; C_CYAN=""; C_DIM=""; C_OFF=""
+fi
+say()    { printf '%s\n' "$*"; }
+red()    { printf '%s%s%s\n' "$C_RED" "$*" "$C_OFF"; }
+green()  { printf '%s%s%s\n' "$C_GREEN" "$*" "$C_OFF"; }
+yellow() { printf '%s%s%s\n' "$C_YELLOW" "$*" "$C_OFF"; }
+cyan()   { printf '%s%s%s\n' "$C_CYAN" "$*" "$C_OFF"; }
+dim()    { printf '%s%s%s\n' "$C_DIM" "$*" "$C_OFF"; }
+
+StatusText=""
+StatusColor=""
+set_status() { StatusText="$1"; StatusColor="${2:-}"; }
+show_status() {
+    if [ -n "$StatusText" ]; then
+        echo
+        case "$StatusColor" in
+            red) red "$StatusText" ;; green) green "$StatusText" ;; yellow) yellow "$StatusText" ;;
+            cyan) cyan "$StatusText" ;; dim) dim "$StatusText" ;; *) say "$StatusText" ;;
+        esac
+        StatusText=""
+    fi
+}
+clear_screen() { if [ -t 1 ]; then clear 2>/dev/null || printf '\e[H\e[2J'; fi; }
+
+trim() { local s="$1"; s="${s##+([[:space:]])}"; s="${s%%+([[:space:]])}"; printf '%s' "$s"; }
+lower() { printf '%s' "${1,,}"; }
+
+# ask "prompt" [prefill] -> $ANSWER (trimmed). The prefill is editable text
+# on the line (readline), when the input is a terminal.
+ANSWER=""
+ask() {
+    local prompt="$1" prefill="${2:-}"
+    ANSWER=""
+    if [ -t 0 ] && [ -n "$prefill" ]; then
+        IFS= read -r -e -i "$prefill" -p "$prompt" ANSWER || ANSWER="x"
+    elif [ -t 0 ]; then
+        IFS= read -r -e -p "$prompt" ANSWER || ANSWER="x"
+    else
+        printf '%s' "$prompt"
+        IFS= read -r ANSWER || ANSWER="x"
+        echo
+    fi
+    ANSWER="$(trim "$ANSWER")"
+}
+confirm() {
+    echo
+    ask "$1 "
+    [[ "$(lower "$ANSWER")" =~ ^(y|yes)$ ]]
+}
+pause() { echo; ask "Press Enter to continue..."; }
+
+# --- Files: keep a file's BOM and line endings when writing it back ---
+# load_file FILE -> FILE_LINES (no BOM, no CR), FILE_BOM, FILE_CRLF
+FILE_LINES=()
+FILE_BOM=0
+FILE_CRLF=0
+load_file() {
+    FILE_LINES=(); FILE_BOM=0; FILE_CRLF=0
+    [ -f "$1" ] || return 1
+    local first=1 line
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ $first -eq 1 ]; then
+            if [ "${line:0:1}" = $'\xef' ] && [ "${line:0:3}" = $'\xef\xbb\xbf' ]; then
+                FILE_BOM=1; line="${line:3}"
+            fi
+            first=0
+        fi
+        if [ "${line: -1}" = $'\r' ]; then FILE_CRLF=1; line="${line%$'\r'}"; fi
+        FILE_LINES+=("$line")
+    done < "$1"
+    return 0
+}
+# write_lines FILE BOM CRLF line... (writes to a temp file, then moves it in)
+write_lines() {
+    local file="$1" bom="$2" crlf="$3"; shift 3
+    local tmp="$file.scpm-tmp" eol=$'\n'
+    [ "$crlf" = 1 ] && eol=$'\r\n'
+    {
+        [ "$bom" = 1 ] && printf '\xef\xbb\xbf'
+        local l
+        for l in "$@"; do printf '%s%s' "$l" "$eol"; done
+    } > "$tmp" || { rm -f "$tmp"; return 1; }
+    # Keep the original file's permissions.
+    if [ -f "$file" ]; then chmod --reference="$file" "$tmp" 2>/dev/null || chmod "$(file_mode "$file")" "$tmp" 2>/dev/null; fi
+    mv -f "$tmp" "$file"
+}
+file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null; }
+has_non_ascii() { local l; for l in "$@"; do [[ "$l" == *[![:ascii:]]* ]] && return 0; done; return 1; }
+
+# Rotating backups: FILE.bak.9 -> .bak.10, ..., .bak.1 -> .bak.2, FILE -> .bak.1
+backup_rotate() {
+    local f="$1" i
+    for ((i = BackupCount - 1; i >= 1; i--)); do
+        [ -e "$f.bak.$i" ] && mv -f "$f.bak.$i" "$f.bak.$((i + 1))"
+    done
+    cp -p "$f" "$f.bak.1"
+}
+
+# --- ssh-config-menu ---
+# Sets SSH_DIR, KEYS (the key list) and the host lines HOST_TEXT / HOST_LINE
+# (line number in the file). Same rules as ssh.ps1's Read-Config.
+SSH_DIR=""
+SSH_DIR_NOTE=""
+KEYS=()
+HOST_TEXT=()
+HOST_LINE=()
+CFG_LINES=()
+CFG_BOM=0
+CFG_CRLF=0
+read_config() {
+    SSH_DIR=""; SSH_DIR_NOTE=""; KEYS=(); HOST_TEXT=(); HOST_LINE=(); CFG_LINES=()
+    load_file "$ConfigFile" || return 1
+    CFG_LINES=("${FILE_LINES[@]}"); CFG_BOM=$FILE_BOM; CFG_CRLF=$FILE_CRLF
+    local i line dir
+    for ((i = 0; i < ${#CFG_LINES[@]}; i++)); do
+        line="$(trim "${CFG_LINES[$i]}")"
+        if [[ "$line" =~ ^\.ssh[[:space:]]*=[[:space:]]*\"(.*)\" ]]; then
+            dir="${BASH_REMATCH[1]}"
+            SSH_DIR="$(convert_ssh_dir "$dir")"
+        elif [ -n "$line" ] && [[ "$line" != *"#"* ]] && ! [[ "$line" =~ ^\.ssh[[:space:]]*= ]]; then
+            KEYS+=("$line")
+        elif [ -n "$line" ] && [[ "$line" != "#"* ]] && [[ "$line" =~ ^[^#]+(#[^#]+){3,6}$ ]]; then
+            HOST_TEXT+=("$line"); HOST_LINE+=("$i")
+        fi
+    done
+    [ -z "$SSH_DIR" ] && SSH_DIR="$HOME/.ssh"
+    return 0
+}
+
+# The .ssh line as written on Windows ("$env:USERPROFILE\.ssh\") is the home
+# folder's .ssh here too. A Windows-only path (C:\...) can't be used: fall
+# back to ~/.ssh and say so.
+convert_ssh_dir() {
+    local d="$1"
+    d="${d//\$env:USERPROFILE/$HOME}"; d="${d//\$env:userprofile/$HOME}"; d="${d//%USERPROFILE%/$HOME}"
+    d="${d//\\//}"
+    [[ "$d" == "~" || "$d" == "~/"* ]] && d="$HOME${d:1}"
+    d="${d%%+(/)}"
+    if [[ "$d" =~ ^[A-Za-z]: ]] || [ -z "$d" ]; then
+        SSH_DIR_NOTE="The .ssh line points to a Windows folder ($1), so $HOME/.ssh is used."
+        d="$HOME/.ssh"
+    fi
+    printf '%s' "$d"
+}
+
+# Write the menu file back (same BOM and line endings), with a backup first,
+# then refresh the export if there is one.
+write_config() {
+    local bom=$CFG_BOM
+    if [ -f "$ConfigFile" ]; then
+        backup_rotate "$ConfigFile"
+    else
+        # A new file: a BOM only if it's needed for non-ASCII text, so
+        # Windows PowerShell reads it as UTF-8.
+        bom=0; has_non_ascii "$@" && bom=1
+    fi
+    write_lines "$ConfigFile" "$bom" "$CFG_CRLF" "$@" || { set_status "❌ Couldn't write $ConfigFile" red; return 1; }
+    read_config
+    build_entries
+    update_export_if_present
+}
+
+restore_config() {
+    local newest="$ConfigFile.bak.1" when i
+    if [ ! -f "$newest" ]; then set_status "❌ No backup to revert to ($newest not found)." red; return; fi
+    when="$(date -r "$newest" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)"
+    echo; say "↩️  Revert ssh-config-menu to the version saved $when ?"
+    if ! confirm "Revert? (y/N)"; then set_status "Revert cancelled." dim; return; fi
+    cp -p "$newest" "$ConfigFile"
+    rm -f "$newest"
+    for ((i = 2; i <= BackupCount; i++)); do
+        [ -e "$ConfigFile.bak.$i" ] && mv -f "$ConfigFile.bak.$i" "$ConfigFile.bak.$((i - 1))"
+    done
+    read_config; build_entries
+    set_status "✅ Reverted to the version saved $when." green
+    update_export_if_present
+}
+
+# --- Menu entries ---
+# Alias#Host#Username#Keyname[#folder][#port=N][#jump=Alias], extras in any
+# order. An alias starting with ----- is a separator line.
+E_ALIAS=(); E_HOST=(); E_USER=(); E_KEY=(); E_FOLDER=(); E_PORT=(); E_JUMP=(); E_PROBLEM=(); E_SEP=(); E_HIDX=()
+build_entries() {
+    E_ALIAS=(); E_HOST=(); E_USER=(); E_KEY=(); E_FOLDER=(); E_PORT=(); E_JUMP=(); E_PROBLEM=(); E_SEP=(); E_HIDX=()
+    local h f v folder port jump problem
+    local -a parts
+    for ((h = 0; h < ${#HOST_TEXT[@]}; h++)); do
+        IFS='#' read -r -a parts <<< "${HOST_TEXT[$h]}"
+        [ ${#parts[@]} -ge 4 ] && [ ${#parts[@]} -le 7 ] || continue
+        folder=""; port=""; jump=""; problem=""
+        for ((f = 4; f < ${#parts[@]}; f++)); do
+            v="$(trim "${parts[$f]}")"
+            if [[ "$(lower "$v")" == port=* ]]; then
+                [ -n "$port" ] && problem="port= is given twice"
+                port="$(trim "${v:5}")"
+                if ! [[ "$port" =~ ^[0-9]{1,5}$ ]] || ((10#$port < 1 || 10#$port > 65535)); then problem="port must be a number from 1 to 65535"; fi
+            elif [[ "$(lower "$v")" == jump=* ]]; then
+                [ -n "$jump" ] && problem="jump= is given twice"
+                jump="$(trim "${v:5}")"
+                [ -z "$jump" ] && problem="jump= has no alias"
+            else
+                [ -n "$folder" ] && problem="more than one folder"
+                folder="$v"
+            fi
+        done
+        E_ALIAS+=("${parts[0]}"); E_HOST+=("${parts[1]}"); E_USER+=("${parts[2]}"); E_KEY+=("${parts[3]}")
+        E_FOLDER+=("$folder"); E_PORT+=("$port"); E_JUMP+=("$jump"); E_PROBLEM+=("$problem"); E_HIDX+=("$h")
+        if [[ "${parts[0]}" == -----* ]]; then E_SEP+=(1); else E_SEP+=(0); fi
+    done
+}
+key_path() { printf '%s/%s' "$SSH_DIR" "${E_KEY[$1]}"; }
+target_of() { printf '%s@%s' "${E_USER[$1]}" "${E_HOST[$1]}"; }
+host_label() { printf '%s@%s (%s) [key: %s]' "${E_USER[$1]}" "${E_HOST[$1]}" "${E_ALIAS[$1]}" "${E_KEY[$1]}"; }
+
+entry_line() {   # alias host user key folder port jump
+    local line="$1#$2#$3#$4"
+    [ -n "$5" ] && line+="#$5"
+    [ -n "$6" ] && [ "$6" != "22" ] && line+="#port=$6"
+    [ -n "$7" ] && line+="#jump=$7"
+    printf '%s' "$line"
+}
+
+# --- Export to ~/.ssh/config, the same section ssh.ps1 writes ---
+# An alias as a Host name: no spaces or wildcard characters.
+config_host_name() {
+    local n="${1//[^A-Za-z0-9._@-]/-}"
+    n="${n//+(-)/-}"
+    n="${n##+(-)}"; n="${n%%+(-)}"
+    [ -z "$n" ] && n="$2"
+    printf '%s' "$n"
+}
+# Alias -> Host name, exactly as the export names them (same order, same
+# de-duplication). Sets NAME_OF (by alias) and EXPORT_NAME (by entry).
+declare -A NAME_OF
+EXPORT_NAME=()
+build_name_map() {
+    NAME_OF=(); EXPORT_NAME=()
+    local -A used=()
+    local i name base k
+    for ((i = 0; i < ${#E_ALIAS[@]}; i++)); do
+        EXPORT_NAME[$i]=""
+        [ "${E_SEP[$i]}" = 1 ] && continue
+        name="$(config_host_name "${E_ALIAS[$i]}" "${E_HOST[$i]}")"
+        base="$name"; k=2
+        while [ -n "${used[$name]:-}" ]; do name="$base-$k"; k=$((k + 1)); done
+        used[$name]=1
+        EXPORT_NAME[$i]="$name"
+        [ -z "${NAME_OF[${E_ALIAS[$i]}]+x}" ] && NAME_OF[${E_ALIAS[$i]}]="$name"
+    done
+}
+
+export_present() {
+    [ -f "$SshConfigFile" ] && grep -q "^$ExportStartPrefix" "$SshConfigFile" 2>/dev/null
+}
+
+# Sets JUMP_SPEC to the -J value for entry $1 ("" for none), or returns 1 with
+# JUMP_ERROR set. Exported: the jump host's Host name; otherwise the chain as
+# user@host[:port], outermost first.
+JUMP_SPEC=""
+JUMP_ERROR=""
+jump_spec() {
+    local e="$1" cur next i hop chain="" seen
+    JUMP_SPEC=""; JUMP_ERROR=""
+    [ -z "${E_JUMP[$e]}" ] && return 0
+    cur=$e; seen="${E_ALIAS[$e]}"
+    local -a seenlist=("${E_ALIAS[$e]}")
+    while [ -n "${E_JUMP[$cur]}" ]; do
+        next=-1
+        for ((i = 0; i < ${#E_ALIAS[@]}; i++)); do
+            if [ "${E_SEP[$i]}" = 0 ] && [ "${E_ALIAS[$i]}" = "${E_JUMP[$cur]}" ]; then next=$i; break; fi
+        done
+        if [ $next -lt 0 ]; then JUMP_ERROR="jump=${E_JUMP[$cur]} on '${E_ALIAS[$cur]}' isn't the alias of a menu entry"; return 1; fi
+        local s
+        for s in "${seenlist[@]}"; do
+            if [ "$s" = "${E_ALIAS[$next]}" ]; then
+                seen="$(IFS='>'; printf '%s' "${seenlist[*]}")"
+                JUMP_ERROR="jump loop: ${seen//>/ -> } -> ${E_ALIAS[$next]}"; return 1
+            fi
+        done
+        seenlist+=("${E_ALIAS[$next]}")
+        hop="$(target_of "$next")"
+        [ -n "${E_PORT[$next]}" ] && hop+=":${E_PORT[$next]}"
+        if [ -z "$chain" ]; then chain="$hop"; else chain="$hop,$chain"; fi
+        cur=$next
+    done
+    if export_present; then
+        build_name_map
+        JUMP_SPEC="${NAME_OF[${E_JUMP[$e]}]}"
+    else
+        JUMP_SPEC="$chain"
+    fi
+    return 0
+}
+
+# Sets EXTRA_ARGS for entry $1: -p/-P port and -J jump. $2 = scp for -P.
+EXTRA_ARGS=()
+extra_args() {
+    EXTRA_ARGS=()
+    if [ -n "${E_PORT[$1]}" ]; then
+        if [ "${2:-}" = scp ]; then EXTRA_ARGS+=(-P "${E_PORT[$1]}"); else EXTRA_ARGS+=(-p "${E_PORT[$1]}"); fi
+    fi
+    jump_spec "$1" || return 1
+    [ -n "$JUMP_SPEC" ] && EXTRA_ARGS+=(-J "$JUMP_SPEC")
+    return 0
+}
+
+# Sets SECTION (lines), SECTION_COUNT and SECTION_NAMES.
+SECTION=()
+SECTION_COUNT=0
+SECTION_NAMES=()
+export_section() {
+    SECTION=("$ExportStart" "# Exported $(date '+%Y-%m-%d %H:%M') by scpm v$Version")
+    [ ${#KEYS[@]} -gt 0 ] && SECTION+=("# windows-ssh: keys ${KEYS[*]}")
+    build_name_map
+    SECTION_COUNT=0; SECTION_NAMES=()
+    local i tag="" name key label
+    for ((i = 0; i < ${#E_ALIAS[@]}; i++)); do
+        if [ "${E_SEP[$i]}" = 1 ]; then
+            label="$(trim "${E_ALIAS[$i]}")"
+            SECTION+=("" "# $label")
+            tag="${label##+(-)}"; tag="${tag%%+(-)}"; tag="$(trim "$tag")"
+            continue
+        fi
+        name="${EXPORT_NAME[$i]}"
+        SECTION_NAMES+=("$name")
+        if [ "$SSH_DIR" = "$HOME/.ssh" ]; then key="~/.ssh/${E_KEY[$i]}"; else key="$SSH_DIR/${E_KEY[$i]}"; fi
+        [[ "$key" == *[[:space:]]* ]] && key="\"$key\""
+        SECTION+=("")
+        [ -n "$tag" ] && SECTION+=("# Tags: $tag")
+        SECTION+=("Host $name")
+        [ "$name" != "${E_ALIAS[$i]}" ] && SECTION+=("    # windows-ssh: alias ${E_ALIAS[$i]}")
+        SECTION+=("    HostName ${E_HOST[$i]}" "    User ${E_USER[$i]}" "    IdentityFile $key")
+        # An invalid port would stop ssh reading the whole file, so it's left
+        # out (the problem comment below says why).
+        if [[ "${E_PORT[$i]}" =~ ^[0-9]{1,5}$ ]] && ((10#${E_PORT[$i]} >= 1 && 10#${E_PORT[$i]} <= 65535)); then SECTION+=("    Port ${E_PORT[$i]}"); fi
+        if [ -n "${E_JUMP[$i]}" ]; then
+            if [ -n "${NAME_OF[${E_JUMP[$i]}]+x}" ]; then SECTION+=("    ProxyJump ${NAME_OF[${E_JUMP[$i]}]}")
+            else SECTION+=("    # windows-ssh: jump=${E_JUMP[$i]} isn't the alias of a menu entry"); fi
+        fi
+        [ -n "${E_FOLDER[$i]}" ] && SECTION+=("    # windows-ssh: folder ${E_FOLDER[$i]}")
+        [ -n "${E_PROBLEM[$i]}" ] && SECTION+=("    # windows-ssh: problem: ${E_PROBLEM[$i]}")
+        SECTION_COUNT=$((SECTION_COUNT + 1))
+    done
+    SECTION+=("" "# Settings below this line apply to all hosts again." "Match all" "$ExportEnd")
+}
+
+# Writes the section: replaces an existing one in place, otherwise puts it at
+# the top. Returns 1 with EXPORT_ERROR set on a problem.
+EXPORT_ERROR=""
+EXPORT_DUPES=()
+write_export_section() {
+    EXPORT_ERROR=""; EXPORT_DUPES=()
+    export_section
+    local -a existing=() out=()
+    local new=0 i start=-1 end=-1
+    if [ -f "$SshConfigFile" ]; then
+        load_file "$SshConfigFile"; existing=("${FILE_LINES[@]}")
+        backup_rotate "$SshConfigFile"
+    else
+        new=1
+        mkdir -p "$(dirname "$SshConfigFile")" && chmod 700 "$(dirname "$SshConfigFile")" 2>/dev/null
+    fi
+    for ((i = 0; i < ${#existing[@]}; i++)); do
+        if [ $start -lt 0 ] && [[ "${existing[$i]}" == "$ExportStartPrefix"* ]]; then start=$i
+        elif [ $start -ge 0 ] && [ "$(trim "${existing[$i]}")" = "$ExportEnd" ]; then end=$i; break; fi
+    done
+    if [ $start -ge 0 ] && [ $end -gt $start ]; then
+        out=("${existing[@]:0:$start}" "${SECTION[@]}" "${existing[@]:$((end + 1))}")
+    elif [ $start -ge 0 ]; then
+        EXPORT_ERROR="found the start marker but not '$ExportEnd' in $SshConfigFile; fix the file by hand (the last backup is config.bak.1)"
+        return 1
+    else
+        out=("${SECTION[@]}")
+        [ ${#existing[@]} -gt 0 ] && out+=("" "${existing[@]}")
+    fi
+    # Hosts also defined outside the section: ssh uses the section's settings,
+    # but sshm lists them twice.
+    local inside=0 l n
+    local -A exported=()
+    for n in "${SECTION_NAMES[@]}"; do exported[$n]=1; done
+    for l in "${out[@]}"; do
+        if [[ "$l" == "$ExportStartPrefix"* ]]; then inside=1; continue; fi
+        if [ "$(trim "$l")" = "$ExportEnd" ]; then inside=0; continue; fi
+        if [ $inside = 0 ] && [[ "$(trim "$l")" =~ ^[Hh][Oo][Ss][Tt][[:space:]]+([^[:space:]]+)[[:space:]]*$ ]] && [ -n "${exported[${BASH_REMATCH[1]}]:-}" ]; then
+            EXPORT_DUPES+=("${BASH_REMATCH[1]}")
+        fi
+    done
+    write_lines "$SshConfigFile" 0 0 "${out[@]}" || { EXPORT_ERROR="couldn't write $SshConfigFile"; return 1; }
+    [ $new = 1 ] && chmod 600 "$SshConfigFile"
+    return 0
+}
+
+update_export_if_present() {
+    if export_present; then
+        write_export_section || set_status "⚠️ Couldn't refresh the export in $SshConfigFile: $EXPORT_ERROR" yellow
+    fi
+}
+
+invoke_export() {
+    if ! export_present; then
+        echo; cyan "📤 Export your menu hosts to $SshConfigFile"
+        say "   They're written as standard Host blocks in a marked section at the top of the file,"
+        say "   so ssh <name>, scp, VS Code and sshm can use them. Anything else in the file stays as it is,"
+        say "   and the file is backed up as config.bak.1 first (the last 10 are kept). After this, the"
+        say "   section is refreshed automatically whenever scpm changes ssh-config-menu."
+        if ! confirm "Export now? (y/N)"; then set_status "Export cancelled." dim; return; fi
+    fi
+    if ! write_export_section; then set_status "❌ Export failed: $EXPORT_ERROR" red; return; fi
+    echo; green "✅ Exported $SECTION_COUNT host(s) to $SshConfigFile. From any terminal:"
+    local i
+    for ((i = 0; i < ${#SECTION_NAMES[@]} && i < 20; i++)); do say "   ssh ${SECTION_NAMES[$i]}"; done
+    [ ${#SECTION_NAMES[@]} -gt 20 ] && say "   ... and $((${#SECTION_NAMES[@]} - 20)) more"
+    dupes_note
+    pause
+    set_status "✅ Exported $SECTION_COUNT host(s) to $SshConfigFile (backup: config.bak.1)." green
+}
+dupes_note() {
+    if [ ${#EXPORT_DUPES[@]} -gt 0 ]; then
+        echo
+        yellow "⚠️ Also defined further down $SshConfigFile: ${EXPORT_DUPES[*]}"
+        yellow "   ssh uses the exported settings (they come first), but sshm lists these twice."
+        yellow "   Delete the old Host blocks if you don't need them."
+    fi
+}
+
+# --- ssh-agent ---
+# 0 = agent with keys, 1 = agent with no keys, 2 = no agent
+agent_state() { ssh-add -l >/dev/null 2>&1; echo $?; }
+agent_hint() {
+    if [ "$(agent_state)" = 2 ]; then
+        yellow "⚠️ No ssh-agent is running in this terminal, so keys can't be loaded (scp asks for passphrases)."
+        dim "   Start one for this terminal: eval \"\$(ssh-agent)\"   (README: \"scpm and ssh-agent\")"
+    fi
+}
+
+# scpm add: load the key list into ssh-agent (like .\ssh.ps1 add)
+add_keys() {
+    if [ "$(agent_state)" = 2 ]; then agent_hint; return 1; fi
+    local loaded k p fp
+    loaded="$(ssh-add -l 2>/dev/null)"
+    for k in "${KEYS[@]}"; do
+        p="$SSH_DIR/$k"
+        if [ ! -f "$p" ]; then yellow "⚠️ Key not found: $p"; continue; fi
+        fp=""
+        [ -f "$p.pub" ] && fp="$(ssh-keygen -l -f "$p.pub" 2>/dev/null | awk '{print $2}')"
+        if [ -n "$fp" ] && [[ "$loaded" == *"$fp"* ]]; then continue; fi
+        echo; say "🔐 Adding SSH key: $p"
+        ssh-add "$p"
+        loaded="$(ssh-add -l 2>/dev/null)"
+    done
+    echo; green "✅ Currently loaded SSH keys (via ssh-agent):"
+    if ! ssh-add -l 2>/dev/null | sed 's/^/  • /'; then red "❌ No keys currently loaded in ssh-agent."; fi
+}
+
+# --- Keys ---
+# Sets K_NAME, K_TYPE, K_BITS, K_COMMENT, K_FP, K_LOADED, K_PRIV, K_PUB,
+# K_INLIST, K_USEDBY, K_PERMS (a warning if the private key is readable by others)
+K_NAME=(); K_TYPE=(); K_BITS=(); K_COMMENT=(); K_FP=(); K_LOADED=(); K_PRIV=(); K_PUB=(); K_INLIST=(); K_USEDBY=(); K_PERMS=()
+get_key_files() {
+    K_NAME=(); K_TYPE=(); K_BITS=(); K_COMMENT=(); K_FP=(); K_LOADED=(); K_PRIV=(); K_PUB=(); K_INLIST=(); K_USEDBY=(); K_PERMS=()
+    [ -d "$SSH_DIR" ] || return 0
+    local -A seen=()
+    local -a names=()
+    local f b first
+    for f in "$SSH_DIR"/*.pub; do
+        [ -f "$f" ] || continue
+        b="$(basename "$f" .pub)"; seen[$b]=1; names+=("$b")
+    done
+    for f in "$SSH_DIR"/*; do
+        [ -f "$f" ] || continue
+        b="$(basename "$f")"
+        [[ "$b" == *.pub ]] && continue
+        [ -n "${seen[$b]:-}" ] && continue
+        IFS= read -r first < "$f" 2>/dev/null
+        if [[ "$first" =~ ^-----BEGIN\ .*PRIVATE\ KEY----- ]]; then seen[$b]=1; names+=("$b"); fi
+    done
+    [ ${#names[@]} -eq 0 ] && return 0
+    mapfile -t names < <(printf '%s\n' "${names[@]}" | LC_ALL=C sort)
+
+    local agent name info used h mode k
+    agent="$(ssh-add -l 2>/dev/null)"
+    local -a parts
+    for name in "${names[@]}"; do
+        K_NAME+=("$name"); K_PRIV+=("$SSH_DIR/$name"); K_PUB+=("$SSH_DIR/$name.pub")
+        local type="?" bits="" comment="" fp=""
+        if [ -f "$SSH_DIR/$name.pub" ]; then
+            info="$(ssh-keygen -l -f "$SSH_DIR/$name.pub" 2>/dev/null | head -n1)"
+            if [[ "$info" =~ ^([0-9]+)[[:space:]]+([^[:space:]]+)[[:space:]]+(.*)[[:space:]]+\(([^\)]+)\)$ ]]; then
+                bits="${BASH_REMATCH[1]}"; fp="${BASH_REMATCH[2]}"; comment="${BASH_REMATCH[3]}"; type="${BASH_REMATCH[4]}"
+                [ "$comment" = "no comment" ] && comment=""
+            fi
+        fi
+        K_TYPE+=("$type"); K_BITS+=("$bits"); K_COMMENT+=("$comment"); K_FP+=("$fp")
+        if [ -n "$fp" ] && [[ "$agent" == *"$fp"* ]]; then K_LOADED+=(1); else K_LOADED+=(0); fi
+        local inlist=0
+        for k in "${KEYS[@]}"; do [ "$k" = "$name" ] && inlist=1; done
+        K_INLIST+=("$inlist")
+        used=""
+        for h in "${HOST_TEXT[@]}"; do
+            IFS='#' read -r -a parts <<< "$h"
+            [ "${parts[3]}" = "$name" ] && used+="${used:+, }${parts[0]}"
+        done
+        K_USEDBY+=("$used")
+        mode=""
+        if [ -f "$SSH_DIR/$name" ]; then
+            mode="$(file_mode "$SSH_DIR/$name")"
+            if [ -n "$mode" ] && (( 8#$mode & 8#077 )); then mode="permissions $mode: ssh refuses keys others can read"; else mode=""; fi
+        fi
+        K_PERMS+=("$mode")
+    done
+}
+
+# Key types the installed OpenSSH can generate (no certificate variants).
+plain_key_types() {
+    local t
+    t="$(ssh -Q key-plain 2>/dev/null)"
+    [ -z "$t" ] && t="$(ssh -Q key 2>/dev/null)"
+    printf '%s\n' "$t" | grep -v -i -- '-cert-' | grep -v '^$'
+}
+pq_kex() { ssh -Q kex 2>/dev/null | grep -i -E "$PQKexPattern" | paste -sd, - | sed 's/,/, /g'; }
+
+# Label for a key type that isn't in the known table (newer than P-384).
+# Sets NEW_NOTE, NEW_WARN (0/1), NEW_WARNTEXT.
+new_key_type_label() {
+    local name="${1,,}" pq="" level="" alg
+    NEW_WARN=0; NEW_WARNTEXT=""
+    if [[ "$name" =~ ml-?dsa-?([0-9]+)? ]]; then pq="ML-DSA"; level="${BASH_REMATCH[1]}"
+    elif [[ "$name" =~ (slh-?dsa|sphincs) ]]; then pq="SLH-DSA"
+    elif [[ "$name" =~ (falcon|fn-?dsa)-?([0-9]+)? ]]; then pq="Falcon/FN-DSA"; level="${BASH_REMATCH[2]}"
+    elif [[ "$name" =~ xmss ]]; then pq="XMSS"; fi
+    if [ -z "$pq" ]; then NEW_NOTE="New key type in your OpenSSH (newer than P-384)"; return; fi
+    alg="$pq"; [ -n "$level" ] && alg="$pq-$level"
+    if [[ "$name" =~ (ed25519|ed448|ecdsa|nistp[0-9]+|rsa) ]]; then NEW_NOTE="Post-quantum hybrid: $alg + ${BASH_REMATCH[1]} (newer than P-384)"; return; fi
+    if [ "$pq" = "XMSS" ]; then
+        NEW_NOTE="Post-quantum XMSS: stateful, see the warning"; NEW_WARN=1
+        NEW_WARNTEXT="XMSS keys are stateful: every signature changes the key file, so restoring a backup or using a copy on two machines can expose the key."
+        return
+    fi
+    if [ "$alg" = "ML-DSA-87" ]; then NEW_NOTE="Recommended post 2026 (CNSA 2.0)"; return; fi
+    NEW_NOTE="Post-quantum $alg (newer than P-384)"
+}
+
+read_kdf_rounds() {
+    dim "    Passphrase protection rounds (-a). More rounds: harder to crack a stolen key file, slower to unlock. ssh-keygen's default is 16."
+    while true; do
+        ask "  Rounds   [$DefaultKdfRounds] "
+        [ -z "$ANSWER" ] && { ROUNDS="$DefaultKdfRounds"; return; }
+        if [[ "$ANSWER" =~ ^[0-9]+$ ]] && ((10#$ANSWER >= 1 && 10#$ANSWER <= 10000)); then
+            ((10#$ANSWER > 500)) && yellow "    ⚠️ $ANSWER rounds can make every unlock take several seconds or more."
+            ROUNDS="$ANSWER"; return
+        fi
+        red "    ❌ A whole number from 1 to 10000 (or Enter for $DefaultKdfRounds)."
+    done
+}
+
+copy_to_clipboard() {
+    if command -v wl-copy >/dev/null 2>&1 && [ -n "${WAYLAND_DISPLAY:-}" ]; then printf '%s' "$1" | wl-copy 2>/dev/null && return 0; fi
+    if command -v xclip >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ]; then printf '%s' "$1" | xclip -selection clipboard 2>/dev/null && return 0; fi
+    if command -v xsel >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ]; then printf '%s' "$1" | xsel --clipboard --input 2>/dev/null && return 0; fi
+    if command -v pbcopy >/dev/null 2>&1; then printf '%s' "$1" | pbcopy 2>/dev/null && return 0; fi
+    return 1
+}
+
+# ka: create a key pair (same types, names and defaults as ssh.ps1)
+new_key_pair() {
+    echo; cyan "🔑 Create a new key pair  (press Enter to accept the value shown)"
+    # Known types: -t, -b, length text, file tag, note, warn
+    local -A KT=( ["ssh-ed25519"]="ed25519||256 (fixed)|ed25519|Common default|0"
+                  ["sk-ssh-ed25519@openssh.com"]="ed25519-sk||256 (fixed)|ed25519_sk|needs a FIDO2 security key (e.g. YubiKey) plugged in|0"
+                  ["ecdsa-sha2-nistp256"]="ecdsa|256|256 (P-256)|ecdsa256||0"
+                  ["ecdsa-sha2-nistp384"]="ecdsa|384|384 (P-384)|ecdsa384|Recommended 2026 ECDSA P-384 (CNSA 1.0)|0"
+                  ["ecdsa-sha2-nistp521"]="ecdsa|521|521 (P-521)|ecdsa521||0"
+                  ["sk-ecdsa-sha2-nistp256@openssh.com"]="ecdsa-sk||256 (fixed)|ecdsa_sk|needs a FIDO2 security key (e.g. YubiKey) plugged in|0"
+                  ["ssh-dss"]="dsa|1024|1024 (fixed for DSA)|dsa|Deprecated: insecure, refused by current servers|1"
+                  ["ssh-rsa"]="rsa|||rsa|RSA: widely supported; use 3072 or 4096 bits|0" )
+    local -a types=() O_NAME=() O_T=() O_B=() O_LEN=() O_FILE=() O_NOTE=() O_WARN=() O_WARNTEXT=()
+    mapfile -t types < <(plain_key_types)
+    [ ${#types[@]} -eq 0 ] && types=(ssh-ed25519 ecdsa-sha2-nistp384 ssh-rsa)
+    local t f haspq=0
+    for t in "${types[@]}"; do
+        [[ "${t,,}" =~ $PQKeyPattern ]] && haspq=1
+        if [ -n "${KT[$t]:-}" ]; then
+            IFS='|' read -r -a f <<< "${KT[$t]}|"
+            O_NAME+=("$t"); O_T+=("${f[0]}"); O_B+=("${f[1]}"); O_LEN+=("${f[2]}"); O_FILE+=("${f[3]}"); O_NOTE+=("${f[4]}"); O_WARN+=("${f[5]}")
+            O_WARNTEXT+=("$t keys are insecure and refused by current OpenSSH servers.")
+        else
+            new_key_type_label "$t"
+            local file="${t#ssh-}"; file="${file%%@*}"; file="${file//[^A-Za-z0-9._-]/}"
+            O_NAME+=("$t"); O_T+=("$t"); O_B+=(""); O_LEN+=("set by the type"); O_FILE+=("$file"); O_NOTE+=("$NEW_NOTE"); O_WARN+=("$NEW_WARN"); O_WARNTEXT+=("$NEW_WARNTEXT")
+        fi
+    done
+    O_NAME+=("other"); O_T+=(""); O_B+=(""); O_LEN+=(""); O_FILE+=(""); O_NOTE+=("type an ssh-keygen -t value yourself"); O_WARN+=(0); O_WARNTEXT+=("")
+
+    local i def=1 n=${#O_NAME[@]}
+    for ((i = n - 1; i >= 0; i--)); do [ "${O_NAME[$i]}" = "ssh-ed25519" ] && def=$((i + 1)); done
+    for ((i = 0; i < n; i++)); do [ "${O_NAME[$i]}" = "ecdsa-sha2-nistp384" ] && def=$((i + 1)); done
+    say "  Types:"
+    for ((i = 0; i < n; i++)); do
+        local line="    [$((i + 1))] ${O_NAME[$i]}"
+        [ -n "${O_NOTE[$i]}" ] && line+=": ${O_NOTE[$i]}"
+        if [ "${O_WARN[$i]}" = 1 ]; then dim "$line"; else say "$line"; fi
+    done
+    [ $haspq = 0 ] && dim "    (your OpenSSH has no post-quantum key types yet)"
+
+    local pick want
+    while true; do
+        ask "  Type     [$def] "
+        [ -z "$ANSWER" ] && ANSWER="$def"
+        pick=-1
+        if [[ "$ANSWER" =~ ^[0-9]+$ ]] && ((10#$ANSWER >= 1 && 10#$ANSWER <= n)); then
+            pick=$((10#$ANSWER - 1))
+        else
+            want="$ANSWER"
+            if [[ "${ANSWER,,}" =~ ^(p-?384|ecdsa-?384)$ ]]; then want="ecdsa-sha2-nistp384"
+            elif [ "$ANSWER" = ed25519 ]; then want="ssh-ed25519"
+            elif [ "$ANSWER" = rsa ]; then want="ssh-rsa"; fi
+            for ((i = 0; i < n; i++)); do [ "${O_NAME[$i]}" = "$want" ] && pick=$i; done
+        fi
+        if [ $pick -lt 0 ]; then red "    ❌ Enter 1 to $n."; continue; fi
+        if [ "${O_WARN[$pick]}" = 1 ] && ! confirm "${O_WARNTEXT[$pick]} Create one anyway? (y/N)"; then continue; fi
+        break
+    done
+    local type="${O_T[$pick]}" bits="${O_B[$pick]}" fileTag
+    if [ "${O_NAME[$pick]}" = other ]; then
+        dim "    Type the -t value for ssh-keygen. 'ssh -Q key-plain' lists the types your OpenSSH supports."
+        while true; do
+            ask "  -t value "
+            type="$ANSWER"
+            [[ "$type" =~ ^[A-Za-z0-9@._-]+$ ]] && break
+            red "    ❌ Letters, numbers, @ . _ and - only."
+        done
+        while true; do
+            ask "  Length   [none] "
+            [ -z "$ANSWER" ] && break
+            if [[ "$ANSWER" =~ ^[0-9]+$ ]]; then bits="$ANSWER"; break; fi
+            red "    ❌ A number, or Enter for none."
+        done
+        fileTag="${type#ssh-}"; fileTag="${fileTag%%@*}"; fileTag="${fileTag//[^A-Za-z0-9._-]/}"
+    elif [ "${O_NAME[$pick]}" = ssh-rsa ]; then
+        while true; do
+            ask "  Length   [4096]  (2048 / 3072 / 4096) "
+            [ -z "$ANSWER" ] && { bits=4096; break; }
+            if [[ "$ANSWER" =~ ^(2048|3072|4096)$ ]]; then bits="$ANSWER"; break; fi
+            red "    ❌ Choose one of: 2048, 3072, 4096"
+        done
+        fileTag="rsa$bits"
+    else
+        say "  Length   ${O_LEN[$pick]}"
+        fileTag="${O_FILE[$pick]}"
+    fi
+
+    local today name base letter
+    today="$(date +%Y-%m-%d)"
+    name="id_${fileTag}_$today"; base="$name"
+    for letter in b c d e f g h i j k l m n o p q r s t u v w x y z; do
+        [ ! -e "$SSH_DIR/$name" ] && [ ! -e "$SSH_DIR/$name.pub" ] && break
+        name="${base}_$letter"
+    done
+    local defName="$name"
+    while true; do
+        ask "  Name     [$defName] "
+        name="${ANSWER:-$defName}"
+        if ! [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]]; then red "    ❌ Use letters, numbers, . _ and - only."; continue; fi
+        if [ -e "$SSH_DIR/$name" ] || [ -e "$SSH_DIR/$name.pub" ]; then red "    ❌ $name already exists in $SSH_DIR. Choose another name."; continue; fi
+        break
+    done
+    local defComment comment
+    defComment="${USER:-$(id -un)}@$(hostname -s 2>/dev/null || hostname) $today"
+    ask "  Comment  [$defComment] "
+    comment="${ANSWER:-$defComment}"
+    read_kdf_rounds
+
+    mkdir -p "$SSH_DIR" && chmod 700 "$SSH_DIR" 2>/dev/null
+    local path="$SSH_DIR/$name"
+    local -a kg=(-t "$type")
+    [ -n "$bits" ] && kg+=(-b "$bits")
+    kg+=(-a "$ROUNDS" -f "$path" -C "$comment")
+    echo; dim "  Running: ssh-keygen $(quote_args "${kg[@]}")"
+    say "  ssh-keygen will now ask for a passphrase (Enter twice for none)."; echo
+    if ! ssh-keygen "${kg[@]}" || [ ! -f "$path" ]; then
+        pause
+        set_status "❌ ssh-keygen didn't create $name (see its message above). For a key type ka got wrong, use 'other' and type the -t value." red
+        return
+    fi
+    echo; green "✅ Created $name and $name.pub"
+
+    # Add to the key list, after the last key line (or the .ssh line, or at the top).
+    local -a out=()
+    local at=0 l
+    for ((i = 0; i < ${#CFG_LINES[@]}; i++)); do
+        l="$(trim "${CFG_LINES[$i]}")"
+        [[ "$l" =~ ^\.ssh[[:space:]]*= ]] && [ $at -eq 0 ] && at=$((i + 1))
+        is_key_line "${CFG_LINES[$i]}" && at=$((i + 1))
+    done
+    for ((i = 0; i < ${#CFG_LINES[@]}; i++)); do
+        [ $i -eq $at ] && out+=("$name")
+        out+=("${CFG_LINES[$i]}")
+    done
+    [ $at -ge ${#CFG_LINES[@]} ] && out+=("$name")
+    write_config "${out[@]}"
+    say "   Added $name to the key list in ssh-config-menu"
+
+    local pub
+    IFS= read -r pub < "$path.pub"
+    echo; say "   Public key (paste into the server's ~/.ssh/authorized_keys):"
+    cyan "   $pub"
+    if copy_to_clipboard "$pub"; then say "   📋 Copied to clipboard."; fi
+
+    if [ "$(agent_state)" != 2 ] && confirm "Load it into ssh-agent now? (y/N)"; then ssh-add "$path"; fi
+    if confirm "Install it on one of your menu hosts now? (y/N)"; then
+        install_key_on_chosen_host "$name"
+        return
+    fi
+    pause
+    set_status "✅ Created $name." green
+}
+is_key_line() {
+    local t; t="$(trim "$1")"
+    [ -n "$t" ] && [[ "$t" != *"#"* ]] && ! [[ "$t" =~ ^\.ssh[[:space:]]*= ]]
+}
+quote_args() {
+    local text="" a
+    for a in "$@"; do
+        if [[ "$a" =~ [[:space:]\"\'\$\`\\\;\&\|\<\>\(\)\*\?] ]]; then text+=" $(printf '%q' "$a")"; else text+=" $a"; fi
+    done
+    printf '%s' "${text# }"
+}
+
+edit_key_comment() {
+    local i=$1
+    if [ ! -f "${K_PRIV[$i]}" ]; then set_status "❌ ${K_NAME[$i]}: the private key isn't in $SSH_DIR, so its comment can't be changed." red; return; fi
+    echo; cyan "✏️  Edit comment of key [$i] ${K_NAME[$i]}  (edit it, or press Enter to keep it)"
+    ask "  Comment  " "${K_COMMENT[$i]}"
+    if [ -z "$ANSWER" ] || [ "$ANSWER" = "${K_COMMENT[$i]}" ]; then set_status "No change to [$i]." dim; return; fi
+    echo; dim "  ssh-keygen may ask for the key's passphrase."; echo
+    if ! ssh-keygen -c -C "$ANSWER" -f "${K_PRIV[$i]}"; then
+        pause; set_status "❌ ssh-keygen couldn't change the comment of ${K_NAME[$i]} (see its message above)." red; return
+    fi
+    local note=""
+    [ "${K_LOADED[$i]}" = 1 ] && note=" ssh-agent shows the old comment until the key is loaded again."
+    set_status "✅ Comment of ${K_NAME[$i]} is now: $ANSWER.$note" green
+}
+
+set_key_passphrase() {
+    local i=$1
+    if [ ! -f "${K_PRIV[$i]}" ]; then set_status "❌ ${K_NAME[$i]}: the private key isn't in $SSH_DIR, so its passphrase can't be changed." red; return; fi
+    echo; cyan "🔐 Change passphrase of key [$i] ${K_NAME[$i]}"
+    say "   ssh-keygen will ask for the current passphrase (just Enter if it has none),"
+    say "   then the new one twice. Enter twice for no passphrase, but then anyone who"
+    say "   gets a copy of the file can use the key."
+    dim "   Older-format keys (BEGIN RSA PRIVATE KEY) are saved in the newer OpenSSH format; they work the same with ssh."
+    read_kdf_rounds
+    if ! confirm "Continue? (y/N)"; then set_status "Passphrase change cancelled." dim; return; fi
+    echo
+    if ! ssh-keygen -p -a "$ROUNDS" -f "${K_PRIV[$i]}"; then
+        pause; set_status "❌ Passphrase of ${K_NAME[$i]} not changed (see ssh-keygen's message above). The key file is unchanged." red; return
+    fi
+    local note=""
+    [ "${K_LOADED[$i]}" = 1 ] && note=" ssh-agent keeps using the loaded copy; load it again (${i}l) after unloading (${i}u) to use the new passphrase."
+    set_status "✅ Passphrase of ${K_NAME[$i]} changed.$note" green
+}
+
+remove_key() {
+    local i=$1
+    echo; yellow "🗑️  Delete key [$i] ${K_NAME[$i]}?"
+    [ -f "${K_PRIV[$i]}" ] && say "  ${K_PRIV[$i]}"
+    [ -f "${K_PUB[$i]}" ] && say "  ${K_PUB[$i]}"
+    if [ -n "${K_USEDBY[$i]}" ]; then
+        echo; yellow "  ⚠️ Used by menu entries: ${K_USEDBY[$i]}"
+        yellow "     They won't be able to connect with this key any more."
+    fi
+    [ "${K_INLIST[$i]}" = 1 ] && say "  It will also be removed from the key list in ssh-config-menu."
+    echo; ask "Are you sure? Type YES (in capitals) to delete: "
+    if [ "$ANSWER" != "YES" ]; then set_status "Delete cancelled." dim; return; fi
+    [ "${K_LOADED[$i]}" = 1 ] && [ -f "${K_PRIV[$i]}" ] && ssh-add -d "${K_PRIV[$i]}" >/dev/null 2>&1
+    # Moved, not erased: a deleted private key can't be recovered otherwise.
+    local bin
+    bin="$SSH_DIR/deleted/$(date +%Y-%m-%d_%H%M%S)"
+    mkdir -p "$bin" && chmod 700 "$SSH_DIR/deleted" "$bin" 2>/dev/null
+    [ -f "${K_PRIV[$i]}" ] && mv -f "${K_PRIV[$i]}" "$bin/"
+    [ -f "${K_PUB[$i]}" ] && mv -f "${K_PUB[$i]}" "$bin/"
+    if [ "${K_INLIST[$i]}" = 1 ]; then
+        local -a out=()
+        local l
+        for l in "${CFG_LINES[@]}"; do
+            if is_key_line "$l" && [ "$(trim "$l")" = "${K_NAME[$i]}" ]; then continue; fi
+            out+=("$l")
+        done
+        write_config "${out[@]}"
+    fi
+    set_status "✅ Deleted ${K_NAME[$i]} (moved to $bin)." green
+}
+
+load_key() {
+    local i=$1
+    if [ "$(agent_state)" = 2 ]; then set_status "❌ No ssh-agent is running in this terminal. Start one: eval \"\$(ssh-agent)\"" red; return; fi
+    if [ "${K_LOADED[$i]}" = 1 ]; then set_status "${K_NAME[$i]} is already loaded." dim; return; fi
+    echo
+    if ssh-add "${K_PRIV[$i]}"; then set_status "✅ Loaded ${K_NAME[$i]} into ssh-agent." green
+    else pause; set_status "❌ ssh-add couldn't load ${K_NAME[$i]} (see its message above)." red; fi
+}
+unload_key() {
+    local i=$1
+    if [ "${K_LOADED[$i]}" != 1 ]; then set_status "${K_NAME[$i]} isn't loaded." dim; return; fi
+    local kf="${K_PUB[$i]}"
+    [ -f "$kf" ] || kf="${K_PRIV[$i]}"
+    if ssh-add -d "$kf" >/dev/null 2>&1; then set_status "✅ Removed ${K_NAME[$i]} from ssh-agent." green
+    else set_status "❌ ssh-add couldn't remove ${K_NAME[$i]}." red; fi
+}
+fix_key_perms() {
+    local i=$1
+    if [ -z "${K_PERMS[$i]}" ]; then set_status "${K_NAME[$i]}'s permissions are already fine." dim; return; fi
+    chmod 700 "$SSH_DIR" 2>/dev/null
+    if chmod 600 "${K_PRIV[$i]}"; then set_status "✅ ${K_NAME[$i]} is now readable only by you (600)." green
+    else set_status "❌ Couldn't change the permissions of ${K_PRIV[$i]}." red; fi
+}
+
+# The key window (kl, or scpm keys)
+show_key_manager() {
+    while true; do
+        clear_screen
+        read_config; build_entries
+        get_key_files
+        echo; cyan "🔑 SSH keys in $SSH_DIR"
+        local kex
+        kex="$(pq_kex)"
+        if [ -n "$kex" ]; then dim "   Post-quantum key exchange: available ($kex)"; else dim "   Post-quantum key exchange: not in your OpenSSH"; fi
+        agent_hint
+        [ ${#K_NAME[@]} -eq 0 ] && yellow "  (no keys found; ka creates one)"
+        local i size flags
+        for ((i = 0; i < ${#K_NAME[@]}; i++)); do
+            size="${K_TYPE[$i]}"; [ -n "${K_BITS[$i]}" ] && size="${K_TYPE[$i]} ${K_BITS[$i]}"
+            say "[$i] ${K_NAME[$i]}  $size  ${K_COMMENT[$i]}"
+            flags=""
+            [ "${K_LOADED[$i]}" = 1 ] && flags+=" · loaded in ssh-agent"
+            [ "${K_INLIST[$i]}" = 1 ] && flags+=" · in key list"
+            [ -n "${K_USEDBY[$i]}" ] && flags+=" · used by: ${K_USEDBY[$i]}"
+            [ ! -f "${K_PRIV[$i]}" ] && flags+=" · no private key file"
+            [ ! -f "${K_PUB[$i]}" ] && flags+=" · no .pub file"
+            [ -n "${flags}" ] && dim "      ${flags# · }"
+            [ -n "${K_PERMS[$i]}" ] && yellow "      ⚠️ ${K_PERMS[$i]}: fix with ${i}f"
+        done
+        echo
+        dim "After a number:  e edit comment   p passphrase   d delete   i install on a host"
+        dim "                 l load into ssh-agent   u unload   f fix permissions"
+        dim "On its own:      ka add key   x back"
+        show_status
+        echo; ask "Enter your choice: "
+        local c="$ANSWER"
+        if [[ "$c" =~ ^[xX]$ ]]; then return
+        elif [ "$c" = ka ]; then new_key_pair
+        elif [[ "$c" =~ ^([0-9]+)([edipluf])$ ]]; then
+            local n=$((10#${BASH_REMATCH[1]})) op="${BASH_REMATCH[2]}"
+            if [ $n -ge ${#K_NAME[@]} ]; then set_status "❌ No key [$n]." red; continue; fi
+            case "$op" in
+                e) edit_key_comment $n ;; p) set_key_passphrase $n ;; d) remove_key $n ;;
+                i) if [ -f "${K_PUB[$n]}" ]; then install_key_on_chosen_host "${K_NAME[$n]}"; else set_status "❌ ${K_NAME[$n]}.pub not found in $SSH_DIR, so there's nothing to install." red; fi ;;
+                l) load_key $n ;; u) unload_key $n ;; f) fix_key_perms $n ;;
+            esac
+        elif [ -n "$c" ]; then
+            set_status "❌ Invalid choice. Try e.g. 0e, 0p, 0d, 0i, 0l, ka or x." red
+        fi
+    done
+}
+
+# --- Install a public key on a host ---
+# Run on the server with the key line on stdin: as ssh.ps1 (and ssh-copy-id).
+InstallKeyCommand='umask 077; mkdir -p ~/.ssh && tr -d '\''\r'\'' > ~/.ssh/.ssh-ps1-newkey && touch ~/.ssh/authorized_keys && if [ -s ~/.ssh/authorized_keys ] && [ $(tail -c1 ~/.ssh/authorized_keys | wc -l) -eq 0 ]; then echo >> ~/.ssh/authorized_keys; fi; if grep -qxFf ~/.ssh/.ssh-ps1-newkey ~/.ssh/authorized_keys; then echo SSHPS1-ALREADY; else cat ~/.ssh/.ssh-ps1-newkey >> ~/.ssh/authorized_keys && echo SSHPS1-ADDED; fi; rm -f ~/.ssh/.ssh-ps1-newkey; if command -v restorecon >/dev/null 2>&1; then restorecon -F ~/.ssh ~/.ssh/authorized_keys >/dev/null 2>&1; fi'
+
+select_from_list() {   # title, labels... -> PICK (-1 = cancelled)
+    local title="$1"; shift
+    local -a labels=("$@")
+    echo; cyan "$title"
+    local i
+    for ((i = 0; i < ${#labels[@]}; i++)); do say "  [$i] ${labels[$i]}"; done
+    while true; do
+        echo; ask "Number (Enter to cancel): "
+        [ -z "$ANSWER" ] && { PICK=-1; return; }
+        if [[ "$ANSWER" =~ ^[0-9]+$ ]] && ((10#$ANSWER < ${#labels[@]})); then PICK=$((10#$ANSWER)); return; fi
+        red "    ❌ Enter 0 to $((${#labels[@]} - 1))."
+    done
+}
+
+install_public_key() {   # keyname, entry
+    local name="$1" e="$2"
+    local pub="$SSH_DIR/$name.pub" target
+    target="$(target_of "$e")"
+    if [ ! -f "$pub" ]; then set_status "❌ $name.pub not found in $SSH_DIR, so there's nothing to install." red; return; fi
+    if ! extra_args "$e"; then set_status "❌ [$e]: $JUMP_ERROR. Fix it in ssh-config-menu (m)." red; return; fi
+    echo; cyan "📤 Install $name.pub on $target"
+    say "   Signs in the way entry [$e] does (key ${E_KEY[$e]}); if that key isn't"
+    say "   accepted, ssh tries your ssh-agent keys and then asks for the password."
+    say "   The key is added to ~/.ssh/authorized_keys on $target unless it's already there."
+    if ! confirm "Go ahead? (y/N)"; then set_status "Install cancelled." dim; return; fi
+    local line out
+    IFS= read -r line < "$pub"
+    echo
+    out="$(printf '%s\n' "$line" | ssh -i "$(key_path "$e")" "${EXTRA_ARGS[@]}" "$target" "$InstallKeyCommand")"
+    local code=$?
+    if [[ "$out" == *SSHPS1-ADDED* ]]; then green "✅ Added $name to ~/.ssh/authorized_keys on $target"
+    elif [[ "$out" == *SSHPS1-ALREADY* ]]; then green "✅ $name was already in ~/.ssh/authorized_keys on $target"
+    else
+        [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/   /'
+        pause
+        set_status "❌ Couldn't install $name on $target (ssh exit code $code)." red
+        return
+    fi
+    echo; say "🔎 Testing sign-in with $name only (it may ask for its passphrase)..."
+    out="$(ssh -n -i "$SSH_DIR/$name" -o IdentitiesOnly=yes -o PreferredAuthentications=publickey "${EXTRA_ARGS[@]}" "$target" echo SSHPS1-OK)"
+    if [[ "$out" != *SSHPS1-OK* ]]; then
+        pause
+        set_status "⚠️ Installed $name on $target, but signing in with it failed. Entry [$e] left unchanged." yellow
+        return
+    fi
+    green "✅ Signed in with $name."
+    if [ "${E_KEY[$e]}" != "$name" ] && confirm "Switch menu entry [$e] (${E_ALIAS[$e]}) to use $name? (y/N)"; then
+        local -a parts lines
+        IFS='#' read -r -a parts <<< "${HOST_TEXT[${E_HIDX[$e]}]}"
+        parts[3]="$name"
+        lines=("${CFG_LINES[@]}")
+        lines[${HOST_LINE[${E_HIDX[$e]}]}]="$(IFS='#'; printf '%s' "${parts[*]}")"
+        write_config "${lines[@]}"
+        set_status "✅ Installed $name on $target and switched entry [$e] to it." green
+        return
+    fi
+    set_status "✅ Installed $name on $target and tested it." green
+}
+
+install_key_on_chosen_host() {   # keyname
+    local -a labels=() choices=()
+    local i
+    for ((i = 0; i < ${#E_ALIAS[@]}; i++)); do
+        [ "${E_SEP[$i]}" = 1 ] && continue
+        labels+=("[$i] $(host_label $i)"); choices+=("$i")
+    done
+    if [ ${#choices[@]} -eq 0 ]; then set_status "❌ There are no menu entries to install on." red; return; fi
+    select_from_list "📤 Install $1.pub on which host?" "${labels[@]}"
+    if [ $PICK -lt 0 ]; then set_status "Install cancelled." dim; return; fi
+    install_public_key "$1" "${choices[$PICK]}"
+}
+
+install_chosen_key_on_host() {   # entry
+    local e=$1
+    get_key_files
+    local -a labels=() names=()
+    local i
+    for ((i = 0; i < ${#K_NAME[@]}; i++)); do
+        [ -f "${K_PUB[$i]}" ] || continue
+        labels+=("${K_NAME[$i]}  ${K_TYPE[$i]} ${K_BITS[$i]}  ${K_COMMENT[$i]}"); names+=("${K_NAME[$i]}")
+    done
+    if [ ${#names[@]} -eq 0 ]; then set_status "❌ No public keys (*.pub) found in $SSH_DIR. ka creates one." red; return; fi
+    select_from_list "📤 Install which key on [$e] $(host_label "$e")?" "${labels[@]}"
+    if [ $PICK -lt 0 ]; then set_status "Install cancelled." dim; return; fi
+    install_public_key "${names[$PICK]}" "$e"
+}
+
+# --- scp history: ~/ssh-config-menu.scp, shared with ssh.ps1 ---
+#   user@host#copySources##pushDestinations   paths on that server (shared)
+#   *local*#...#...                            Windows PC paths (ssh.ps1's; kept as they are)
+#   *unix-local*#copyDestinations#pushSources#  paths on this machine
+# Lists are newest first, separated by "|"; %, # and | in a path are stored
+# as %25, %23 and %7C.
+to_field()   { local t="${1//%/%25}"; t="${t//#/%23}"; printf '%s' "${t//|/%7C}"; }
+from_field() { local t="${1//%7[Cc]/|}"; t="${t//%23/#}"; printf '%s' "${t//%25/%}"; }
+to_list()    { local out="" p; for p in "$@"; do [ -n "$p" ] && out+="${out:+|}$(to_field "$p")"; done; printf '%s' "$out"; }
+# from_list TEXT -> LIST
+from_list()  {
+    LIST=()
+    local -a raw; local p
+    IFS='|' read -r -a raw <<< "$1"
+    for p in "${raw[@]}"; do [ -n "$p" ] && LIST+=("$(from_field "$p")"); done
+}
+# split_hash TEXT -> PARTS, keeping empty fields
+split_hash() { PARTS=(); IFS='#' read -r -a PARTS <<< "$1#"; }
+
+# add_recent "new" old... -> LIST (newest first, no repeats, at most 9)
+add_recent() {
+    local p q dup
+    LIST=()
+    for p in "$@"; do
+        [ -z "$p" ] && continue
+        dup=0; for q in "${LIST[@]}"; do [ "$q" = "$p" ] && dup=1; done
+        [ $dup = 0 ] && [ ${#LIST[@]} -lt $RecentPathCount ] && LIST+=("$p")
+    done
+}
+
+H_SOURCE=(); H_PUSHDEST=(); H_DEST=(); H_PUSHSOURCE=()
+get_scp_history() {   # target
+    H_SOURCE=(); H_PUSHDEST=(); H_DEST=(); H_PUSHSOURCE=()
+    load_file "$ScpHistoryFile" || return 0
+    local l
+    for l in "${FILE_LINES[@]}"; do
+        split_hash "$l"
+        if [ "${PARTS[0]}" = "$ScpLocalKey" ] && [ ${#PARTS[@]} -ge 3 ]; then
+            from_list "${PARTS[1]}"; H_DEST=("${LIST[@]}")
+            from_list "${PARTS[2]}"; H_PUSHSOURCE=("${LIST[@]}")
+        elif [ "${PARTS[0]}" = "$1" ] && { [ ${#PARTS[@]} -eq 3 ] || [ ${#PARTS[@]} -eq 5 ]; }; then
+            from_list "${PARTS[1]}"; H_SOURCE=("${LIST[@]}")
+            [ ${#PARTS[@]} -eq 5 ] && { from_list "${PARTS[4]}"; H_PUSHDEST=("${LIST[@]}"); }
+        fi
+    done
+}
+save_scp_history() {   # target
+    local -a out=()
+    local l key bom=0 crlf=0
+    if load_file "$ScpHistoryFile"; then
+        bom=$FILE_BOM; crlf=$FILE_CRLF
+        for l in "${FILE_LINES[@]}"; do
+            key="${l%%#*}"
+            [ "$key" != "$1" ] && [ "$key" != "$ScpLocalKey" ] && out+=("$l")
+        done
+    fi
+    out+=("$1#$(to_list "${H_SOURCE[@]}")###$(to_list "${H_PUSHDEST[@]}")")
+    out+=("$ScpLocalKey#$(to_list "${H_DEST[@]}")#$(to_list "${H_PUSHSOURCE[@]}")#")
+    write_lines "$ScpHistoryFile" "$bom" "$crlf" "${out[@]}"
+}
+
+# Escape a remote path for scp: backslash before anything that isn't a plain
+# path character. Wildcards * ? [ ] and ~ are left alone.
+scp_remote_path() {
+    local p="$1" esc="" c i
+    for ((i = 0; i < ${#p}; i++)); do
+        c="${p:i:1}"
+        if [[ "$c" =~ [A-Za-z0-9._/~*?+,=:@%^-] ]] || [ "$c" = "[" ] || [ "$c" = "]" ]; then esc+="$c"; else esc+="\\$c"; fi
+    done
+    printf '%s' "$esc"
+}
+
+downloads_folder() {
+    local d=""
+    command -v xdg-user-dir >/dev/null 2>&1 && d="$(xdg-user-dir DOWNLOAD 2>/dev/null)"
+    if [ -z "$d" ] || [ "$d" = "$HOME" ]; then d="$HOME/Downloads"; fi
+    printf '%s' "$d"
+}
+# A path on this machine: ~ and ~/..., Downloads/... (the Downloads folder),
+# ./... and ../... (the current folder), other relative paths are relative to
+# your home folder; absolute paths are kept.
+resolve_local_path() {
+    local d="$1"
+    [[ "$d" == */. ]] && d="${d%/.}"
+    if [ "$d" = "~" ] || [[ "$d" == "~/"* ]]; then d="$HOME${d:1}"
+    elif [[ "${d,,}" == downloads || "${d,,}" == downloads/* ]]; then d="$(downloads_folder)${d:9}"
+    elif [[ "$d" == ./* || "$d" == ../* || "$d" == . || "$d" == .. ]]; then d="$PWD/$d"
+    elif [[ "$d" != /* ]]; then d="$HOME/$d"; fi
+    [ "$d" != "/" ] && d="${d%%+(/)}"
+    printf '%s' "$d"
+}
+strip_quotes() {
+    local a="$1"
+    if [[ "$a" =~ ^\"(.*)\"$ ]] || [[ "$a" =~ ^\'(.*)\'$ ]]; then a="${BASH_REMATCH[1]}"; fi
+    printf '%s' "$a"
+}
+
+read_path_field() {   # label default hint -> PATH_VALUE
+    while true; do
+        ask "$(printf '  %-12s ' "$1")" "$2"
+        PATH_VALUE="$(strip_quotes "$ANSWER")"
+        [ -z "$PATH_VALUE" ] && PATH_VALUE="$2"
+        if [ -z "$PATH_VALUE" ]; then red "    ❌ $1 is required. $3"; continue; fi
+        return 0
+    done
+}
+
+# Recent paths: [1] = type a new one, [2]... = that one, Enter = [2].
+# A number then asks Enter (use) / e (edit, on the line) / b (back).
+# Returns 1 for back to the menu. Sets PATH_VALUE.
+read_recent_path() {   # label hint suggested recent...
+    local label="$1" hint="$2" suggested="$3"; shift 3
+    local -a list=("$@")
+    local mark="   ← last used" i
+    if [ ${#list[@]} -eq 0 ] && [ -n "$suggested" ]; then list=("$suggested"); mark="   ← suggested"; fi
+    if [ ${#list[@]} -eq 0 ]; then read_path_field "$label" "" "$hint"; return 0; fi
+    say "  $label (recent):"
+    say "    [1] enter a new path"
+    for ((i = 0; i < ${#list[@]}; i++)); do
+        if [ $i -eq 0 ]; then say "    [$((i + 2))] ${list[$i]}$mark"; else say "    [$((i + 2))] ${list[$i]}"; fi
+    done
+    while true; do
+        ask "$(printf '  %-12s [2] ' "$label")"
+        local a; a="$(strip_quotes "$ANSWER")"
+        if [ -z "$a" ]; then PATH_VALUE="${list[0]}"; return 0; fi
+        if [ "$a" = 1 ]; then read_path_field "$label" "" "$hint"; return 0; fi
+        if [[ "$a" =~ ^[0-9]+$ ]]; then
+            local n=$((10#$a))
+            if [ $n -ge 2 ] && [ $n -le $((${#list[@]} + 1)) ]; then
+                local p="${list[$((n - 2))]}"
+                while true; do
+                    ask "  Use $p?  Enter = use, e = edit, b = back to the menu: "
+                    case "$(lower "$ANSWER")" in
+                        ""|y|yes) PATH_VALUE="$p"; return 0 ;;
+                        b|n|no) return 1 ;;
+                        e) read_path_field "$label" "$p" "$hint"; return 0 ;;
+                        *) red "    ❌ Press Enter to use it, or type e or b." ;;
+                    esac
+                done
+            fi
+            red "    ❌ Enter 1 to $((${#list[@]} + 1)), or type a path."
+            continue
+        fi
+        PATH_VALUE="$a"; return 0
+    done
+}
+
+# When a local path doesn't exist: walk up to the nearest folder that does and
+# list what's there that starts like the missing part (all of it without
+# close=1 if nothing does).
+show_nearby_paths() {   # path close(0/1)
+    local path="$1" close="${2:-0}" parent missing rest=""
+    parent="$(dirname "$path")"; missing="$(basename "$path")"
+    while [ "$parent" != "/" ] && [ ! -d "$parent" ]; do
+        rest="/$missing$rest"; missing="$(basename "$parent")"; parent="$(dirname "$parent")"
+    done
+    [ -d "$parent" ] || return
+    local stem="${missing%%[*?[]*}"; stem="${stem:0:3}"
+    local -a all=() show=()
+    local f
+    for f in "$parent"/* "$parent"/.[!.]*; do
+        [ -e "$f" ] || continue
+        [ -n "$rest" ] && [ ! -d "$f" ] && continue
+        all+=("$(basename "$f")")
+    done
+    if [ -n "$stem" ]; then for f in "${all[@]}"; do [[ "$f" == "$stem"* ]] && show+=("$f"); done; fi
+    local label="Close matches in $parent"
+    if [ ${#show[@]} -eq 0 ]; then
+        [ "$close" = 1 ] && return
+        show=("${all[@]}"); label="In $parent"
+    fi
+    [ ${#show[@]} -eq 0 ] && return
+    yellow "    $label:"
+    local i
+    for ((i = 0; i < ${#show[@]} && i < 15; i++)); do yellow "      ${parent%/}/${show[$i]}$rest"; done
+    [ ${#show[@]} -gt 15 ] && yellow "      ... and $((${#show[@]} - 15)) more"
+}
+
+copy_from_host() {   # entry
+    local e=$1 target
+    target="$(target_of "$e")"
+    if ! extra_args "$e" scp; then set_status "❌ [$e]: $JUMP_ERROR. Fix it in ssh-config-menu (m)." red; return; fi
+    get_scp_history "$target"
+    local sugSource=""
+    [ -n "${E_FOLDER[$e]}" ] && sugSource="${E_FOLDER[$e]%/}/*"
+    echo; cyan "📥 Copy files from [$e] $target to this machine  (press Enter to accept the value shown)"
+    dim "   Source on the host: a file, a wildcard, or a folder ending in /"
+    dim "     /home/user/thefile.txt    /home/user/*2026-11-01.log    /home/user/*    /home/user/logs/"
+    dim "   Destination here: Downloads/... is your Downloads folder, ./... the current folder;"
+    dim "     other relative paths are relative to your home folder ($HOME). Tab completes local paths."
+    echo
+    local source dest localDir
+    read_recent_path "Source" "e.g. /home/user/*.log" "$sugSource" "${H_SOURCE[@]}" || { set_status "Copy cancelled." dim; return; }
+    source="$PATH_VALUE"
+    read_recent_path "Destination" "e.g. Downloads/" "Downloads/" "${H_DEST[@]}" || { set_status "Copy cancelled." dim; return; }
+    dest="$PATH_VALUE"
+    localDir="$(resolve_local_path "$dest")"
+    # Remember what was typed even if the copy is then cancelled.
+    add_recent "$source" "${H_SOURCE[@]}"; H_SOURCE=("${LIST[@]}")
+    add_recent "$dest" "${H_DEST[@]}"; H_DEST=("${LIST[@]}")
+    save_scp_history "$target"
+
+    local newDir=0 note=""
+    [ -e "$localDir" ] || { newDir=1; note="   (will be created)"; }
+    echo; say "  Copy  $target:$source"
+    say "  to    $localDir$note"
+    [ $newDir = 1 ] && show_nearby_paths "$localDir" 1
+    if ! confirm "Copy? (y/N)"; then set_status "Copy cancelled. Nothing was copied or created; ${e}c brings your entries back to correct." dim; return; fi
+    if [ $newDir = 1 ]; then mkdir -p "$localDir" && say "  📁 Created $localDir"; fi
+
+    local -a args=(-i "$(key_path "$e")" "${EXTRA_ARGS[@]}")
+    [[ "$source" == */ ]] && args+=(-r)
+    args+=("$target:$(scp_remote_path "$source")" "$localDir/")
+    local cmd; cmd="scp $(quote_args "${args[@]}")"
+    echo; dim "  Running: $cmd"; echo
+    scp "${args[@]}"
+    local code=$?
+    if [ $code -ne 0 ]; then
+        pause
+        set_status "❌ scp reported a problem (exit code $code). See its messages above."$'\n'"Running: $cmd" red
+        return
+    fi
+    if command -v xdg-open >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && confirm "Open $localDir in the file manager? (y/N)"; then
+        xdg-open "$localDir" >/dev/null 2>&1 &
+    fi
+    set_status "📥 Copied $target:$source to $localDir"$'\n'"Running: $cmd" cyan
+}
+
+push_to_host() {   # entry
+    local e=$1 target
+    target="$(target_of "$e")"
+    if ! extra_args "$e" scp; then set_status "❌ [$e]: $JUMP_ERROR. Fix it in ssh-config-menu (m)." red; return; fi
+    get_scp_history "$target"
+    local sugDest="~/"
+    [ -n "${E_FOLDER[$e]}" ] && sugDest="${E_FOLDER[$e]%/}/"
+    echo; cyan "📤 Push files from this machine to [$e] $target  (press Enter to accept the value shown)"
+    dim "   Source here: a file, a wildcard, or a folder ending in /   (- to cancel)"
+    dim "     Downloads/report.txt    Downloads/*2026-11-01.log    Downloads/wireshark/*    Downloads/wireshark/"
+    dim "     Downloads/... is your Downloads folder, ./... the current folder; other relative paths"
+    dim "     are relative to your home folder ($HOME). Tab completes local paths."
+    dim "   Destination on the host: an existing folder, e.g. ~/ or /home/user/uploads/"
+    dim "   Files with the same name on the host are overwritten."
+    echo
+    local source localPath recursive=0 first=1 def=""
+    local -a items=()
+    while true; do
+        if [ $first = 1 ]; then
+            read_recent_path "Source" "e.g. Downloads/report.txt" "" "${H_PUSHSOURCE[@]}" || { set_status "Push cancelled." dim; return; }
+            first=0
+        else
+            read_path_field "Source" "$def" "e.g. Downloads/report.txt"
+        fi
+        source="$PATH_VALUE"
+        [ "$source" = "-" ] && { set_status "Push cancelled." dim; return; }
+        def="$source"
+        recursive=0; [[ "$source" == */ ]] && recursive=1
+        localPath="$(resolve_local_path "$source")"
+        items=()
+        if [ $recursive = 1 ]; then
+            if [ -d "$localPath" ]; then items=("$localPath")
+            else red "    ❌ No folder $localPath"; show_nearby_paths "$localPath"; continue; fi
+        elif [[ "$localPath" == *[*?]* ]]; then
+            local f
+            local -a matches=()
+            local IFS=
+            shopt -s nullglob
+            # shellcheck disable=SC2206  # the wildcard is meant to expand here
+            matches=($localPath)
+            shopt -u nullglob
+            unset IFS
+            for f in "${matches[@]}"; do [ -f "$f" ] && items+=("$f"); done
+        elif [ -f "$localPath" ]; then items=("$localPath")
+        elif [ -d "$localPath" ]; then
+            red "    ❌ $localPath is a folder: end it with / to send the whole folder, or add /* for just its files."
+            continue
+        fi
+        if [ ${#items[@]} -eq 0 ]; then red "    ❌ Nothing matches $localPath"; show_nearby_paths "$localPath"; continue; fi
+        break
+    done
+    read_recent_path "Destination" "e.g. ~/" "$sugDest" "${H_PUSHDEST[@]}" || { set_status "Push cancelled." dim; return; }
+    local dest="$PATH_VALUE"
+
+    echo
+    if [ $recursive = 1 ]; then say "  Sending the folder $localPath (with subfolders)"
+    else
+        say "  Sending ${#items[@]} file(s):"
+        local i
+        for ((i = 0; i < ${#items[@]} && i < 10; i++)); do say "    ${items[$i]}"; done
+        [ ${#items[@]} -gt 10 ] && say "    ... and $((${#items[@]} - 10)) more"
+    fi
+    if ! confirm "Send to $target:$dest? (y/N)"; then set_status "Push cancelled." dim; return; fi
+
+    local -a args=(-i "$(key_path "$e")" "${EXTRA_ARGS[@]}")
+    [ $recursive = 1 ] && args+=(-r)
+    args+=("${items[@]}" "$target:$(scp_remote_path "$dest")")
+    local cmd
+    if [ ${#items[@]} -gt 3 ]; then cmd="scp $(quote_args -i "$(key_path "$e")" "${EXTRA_ARGS[@]}") <${#items[@]} files> $target:$dest"
+    else cmd="scp $(quote_args "${args[@]}")"; fi
+    echo; dim "  Running: $cmd"; echo
+    scp "${args[@]}"
+    local code=$?
+    add_recent "$source" "${H_PUSHSOURCE[@]}"; H_PUSHSOURCE=("${LIST[@]}")
+    add_recent "$dest" "${H_PUSHDEST[@]}"; H_PUSHDEST=("${LIST[@]}")
+    save_scp_history "$target"
+    if [ $code -ne 0 ]; then
+        pause
+        set_status "❌ scp reported a problem (exit code $code). See its messages above. Does the folder exist on the host?"$'\n'"Running: $cmd" red
+        return
+    fi
+    local what="${#items[@]} file(s)"
+    [ $recursive = 1 ] && what="the folder $localPath"
+    set_status "📤 Sent $what to $target:$dest"$'\n'"Running: $cmd" cyan
+}
+
+# --- Server check (kc / <n>kc): what each server accepts ---
+recommended_key_types() {
+    local -a local_types=()
+    mapfile -t local_types < <(plain_key_types)
+    local t
+    for t in "${local_types[@]}"; do
+        if [[ "${t,,}" =~ ml-?dsa-?87 ]] && ! [[ "${t,,}" =~ (ed25519|ed448|ecdsa|nistp[0-9]+|rsa) ]]; then printf '%s\n' "$t"; fi
+    done
+    for t in "${local_types[@]}"; do [ "$t" = ecdsa-sha2-nistp384 ] && printf '%s\n' "$t"; done
+}
+key_type_description() {
+    [ "$1" = ecdsa-sha2-nistp384 ] && { printf 'P-384, CNSA 1.0'; return; }
+    [[ "${1,,}" =~ ml-?dsa-?87 ]] && printf 'ML-DSA-87, CNSA 2.0'
+}
+# Sets REPORT (lines) and VERDICT (ok / upgrade / unknown / error) for entry $1.
+REPORT=()
+VERDICT=""
+server_check_report() {
+    local e=$1 target
+    target="$(target_of "$e")"
+    REPORT=("[$e] $target (${E_ALIAS[$e]})")
+    if ! extra_args "$e"; then REPORT+=("    ⚠️ $JUMP_ERROR"); VERDICT=error; return; fi
+    local out
+    out="$(ssh -n -vv -o BatchMode=yes -o ConnectTimeout=5 -i "$(key_path "$e")" "${EXTRA_ARGS[@]}" "$target" exit 2>&1)"
+    local sig="" serverKex="" kexUsed="" inProp=0 l
+    while IFS= read -r l; do
+        [[ "$l" =~ server-sig-algs=\<([^\>]*)\> ]] && sig="${BASH_REMATCH[1]}"
+        if [[ "$l" == *"peer server KEXINIT proposal"* ]]; then inProp=1; continue; fi
+        if [ $inProp = 1 ] && [[ "$l" =~ KEX\ algorithms:\ (.*)$ ]]; then serverKex="$(trim "${BASH_REMATCH[1]}")"; inProp=0; fi
+        [[ "$l" =~ kex:\ algorithm:\ ([^[:space:]]+) ]] && kexUsed="${BASH_REMATCH[1]}"
+    done <<< "$out"
+    local err=""
+    if [[ "$out" == *"Host key verification failed"* ]]; then
+        err="host key not yet accepted: connect once (ssh ${E_USER[$e]}@${E_HOST[$e]}) and accept it, then run kc again"
+    elif [ -z "$kexUsed" ]; then
+        if [[ "${out,,}" == *"timed out"* ]]; then err="couldn't connect (timed out): is the host up, and are you on its network or VPN?"
+        elif [[ "${out,,}" == *"could not resolve hostname"* ]]; then err="couldn't connect (host name not found)"
+        elif [[ "${out,,}" == *"connection refused"* ]]; then err="couldn't connect (connection refused)"
+        else err="couldn't connect"; fi
+    fi
+    if [ -n "$err" ]; then REPORT+=("    ⚠️ $err"); VERDICT=error; return; fi
+
+    local mine="" first
+    if [ -f "$(key_path "$e").pub" ]; then IFS=' ' read -r mine first < "$(key_path "$e").pub"; fi
+    if [ -n "$mine" ]; then REPORT+=("    Your key            $mine  (${E_KEY[$e]})")
+    else REPORT+=("    Your key            unknown: no ${E_KEY[$e]}.pub in $SSH_DIR"); fi
+    VERDICT=unknown
+    local -a rec=()
+    mapfile -t rec < <(recommended_key_types)
+    if [ -z "$sig" ]; then
+        REPORT+=("    Server accepts      can't tell (the server doesn't list them; older servers don't)")
+    else
+        REPORT+=("    Server accepts      ${sig//,/, }")
+        local best="" r
+        for r in "${rec[@]}"; do [[ ",$sig," == *",$r,"* ]] && { best="$r"; break; }; done
+        if [ -z "$best" ]; then
+            REPORT+=("    → None of the recommended key types ($(IFS=,; printf '%s' "${rec[*]}" | sed 's/,/, /g')) is accepted by this server.")
+        elif [ "$mine" = "$best" ]; then
+            REPORT+=("    ✅ Already using the recommended key type ($best, $(key_type_description "$best"))"); VERDICT=ok
+        else
+            REPORT+=("    → UPGRADE POSSIBLE: $best ($(key_type_description "$best")). Create it with ka, then install it with ${e}i."); VERDICT=upgrade
+        fi
+        local pqk
+        pqk="$(tr ',' '\n' <<< "$sig" | grep -i -E "$PQKeyPattern" | paste -sd, - | sed 's/,/, /g')"
+        [ -n "$pqk" ] && REPORT+=("    Post-quantum keys   the server accepts: $pqk")
+    fi
+    REPORT+=("    Key exchange used   $kexUsed")
+    local serverPQ usable
+    serverPQ="$(tr ',' '\n' <<< "$serverKex" | grep -i -E "$PQKexPattern" | paste -sd, -)"
+    if [[ "${kexUsed,,}" =~ $PQKexPattern ]]; then REPORT+=("    ✅ Post-quantum key exchange in use")
+    elif [ -n "$serverPQ" ]; then
+        usable="$(tr ',' '\n' <<< "$serverPQ" | grep -x -F -f <(ssh -Q kex 2>/dev/null) | head -n1)"
+        if [ -n "$usable" ]; then REPORT+=("    Server also offers  ${serverPQ//,/, } (post-quantum; your OpenSSH supports it, so check your ssh settings)")
+        else REPORT+=("    Server also offers  ${serverPQ//,/, } (post-quantum: your OpenSSH can't use it yet)"); fi
+    else
+        REPORT+=("    Server offers no post-quantum key exchange")
+    fi
+}
+verdict_text() {
+    case "$1" in
+        ok) printf 'already using the recommended key type' ;; upgrade) printf 'a stronger key type can be used' ;;
+        unknown) printf "can't tell which key types it accepts" ;; *) printf "couldn't check" ;;
+    esac
+}
+show_one_server_check() {
+    local e=$1
+    echo; cyan "🛡️ Checking [$e] $(target_of "$e") (up to 5 seconds)..."; echo
+    server_check_report "$e"
+    local l; for l in "${REPORT[@]}"; do say "  $l"; done
+    pause
+    set_status "🛡️ [$e] $(target_of "$e"): $(verdict_text "$VERDICT")." cyan
+}
+show_server_check() {
+    local -a rec=() rep=()
+    mapfile -t rec < <(recommended_key_types)
+    rep=("scpm server check — $(date '+%Y-%m-%d %H:%M') — $(ssh -V 2>&1 | head -n1)"
+         "Recommended key types, strongest first: $(IFS=,; printf '%s' "${rec[*]}" | sed 's/,/, /g')" "")
+    local -A counts=([ok]=0 [upgrade]=0 [unknown]=0 [error]=0)
+    local i checked=0
+    echo; cyan "🛡️ Checking each server (up to 5 seconds each)..."
+    for ((i = 0; i < ${#E_ALIAS[@]}; i++)); do
+        [ "${E_SEP[$i]}" = 1 ] && continue
+        say "   [$i] $(target_of "$i")"
+        server_check_report "$i"
+        rep+=("${REPORT[@]}" "")
+        counts[$VERDICT]=$((counts[$VERDICT] + 1)); checked=$((checked + 1))
+    done
+    local summary="Summary: $checked checked · ${counts[upgrade]} can upgrade · ${counts[ok]} already recommended · ${counts[unknown]} can't tell · ${counts[error]} couldn't check"
+    rep+=("$summary")
+    local file="${TMPDIR:-/tmp}/scpm-server-check.txt"
+    printf '%s\n' "${rep[@]}" > "$file"
+    if [ -t 1 ]; then ${PAGER:-less} "$file"; else cat "$file"; fi
+    set_status "🛡️ Server check report: $file. $summary" cyan
+}
+
+# --- Import from an OpenSSH config file (import, and the first run) ---
+# The same rules as ssh.ps1's import: simple Host blocks become entries;
+# wildcard / multi-name Host, Match blocks and Include lines are skipped and
+# listed; "Host *" and options before the first Host fill in defaults.
+B_NAME=(); B_ALIAS=(); B_FOLDER=(); B_SEP=(); SKIPPED=(); KEYS_COMMENT=()
+declare -A B_OPT DEFAULTS
+read_ssh_config_file() {
+    B_NAME=(); B_ALIAS=(); B_FOLDER=(); B_SEP=(); SKIPPED=(); KEYS_COMMENT=(); B_OPT=(); DEFAULTS=()
+    load_file "$1" || return 1
+    local raw line c kind="" cur=-1 pendingSep="" currentTag="" kw val tag
+    for raw in "${FILE_LINES[@]}"; do
+        line="$(trim "$raw")"
+        [ -z "$line" ] && continue
+        if [[ "$line" == "#"* ]]; then
+            c="$(trim "${line##+(#)}")"
+            if [[ "$c" =~ ^windows-ssh:\ keys\ (.*)$ ]]; then read -r -a KEYS_COMMENT <<< "${BASH_REMATCH[1]}"; continue; fi
+            if [[ "$c" =~ ^windows-ssh:\ alias\ (.*)$ ]] && [ "$kind" = host ]; then B_ALIAS[$cur]="$(trim "${BASH_REMATCH[1]}")"; continue; fi
+            if [[ "$c" =~ ^windows-ssh:\ folder\ (.*)$ ]] && [ "$kind" = host ]; then B_FOLDER[$cur]="$(trim "${BASH_REMATCH[1]}")"; continue; fi
+            if [[ "$c" == -----* ]]; then
+                pendingSep="$c"; currentTag="${c##+(-)}"; currentTag="$(trim "${currentTag%%+(-)}")"; continue
+            fi
+            if [[ "${c,,}" =~ ^tags:[[:space:]]*(.*)$ ]]; then
+                tag="${c#*:}"; tag="$(trim "${tag%%,*}")"
+                if [ -n "$tag" ] && [ "$tag" != "$currentTag" ] && [ -z "$pendingSep" ]; then pendingSep="----- $tag"; fi
+                [ -n "$tag" ] && currentTag="$tag"
+            fi
+            continue
+        fi
+        if [[ "$line" =~ ^([^[:space:]=]+)([[:space:]]*=[[:space:]]*|[[:space:]]+)(.*)$ ]]; then
+            kw="${BASH_REMATCH[1],,}"; val="$(trim "${BASH_REMATCH[3]}")"
+        else
+            continue
+        fi
+        [[ "$val" =~ ^\"(.*)\"$ ]] && val="${BASH_REMATCH[1]}"
+        if [ "$kw" = host ]; then
+            local -a names
+            read -r -a names <<< "$val"
+            if [ ${#names[@]} -eq 1 ] && [ "${names[0]}" = "*" ]; then kind=defaults
+            elif [ ${#names[@]} -ne 1 ] || [[ "$val" == *[*?!]* ]]; then SKIPPED+=("Host $val (wildcards or several names)"); kind=skip
+            else
+                kind=host; cur=${#B_NAME[@]}
+                B_NAME+=("${names[0]}"); B_ALIAS+=("${names[0]}"); B_FOLDER+=(""); B_SEP+=("$pendingSep"); pendingSep=""
+            fi
+            continue
+        fi
+        if [ "$kw" = match ]; then [ "$val" != all ] && SKIPPED+=("Match $val"); kind=skip; continue; fi
+        if [ "$kw" = include ]; then SKIPPED+=("Include $val (not followed)"); continue; fi
+        # First value wins, as in OpenSSH.
+        if [ -z "$kind" ] || [ "$kind" = defaults ]; then
+            [ -z "${DEFAULTS[$kw]+x}" ] && DEFAULTS[$kw]="$val"
+        elif [ "$kind" = host ]; then
+            [ -z "${B_OPT[$cur,$kw]+x}" ] && B_OPT[$cur,$kw]="$val"
+        fi
+    done
+}
+opt_of() { if [ -n "${B_OPT[$1,$2]+x}" ]; then printf '%s' "${B_OPT[$1,$2]}"; else printf '%s' "${DEFAULTS[$2]:-}"; fi; }
+
+# Sets I_SEP, I_ALIAS, I_LINE, I_KEY, I_TARGET and NOTES.
+I_SEP=(); I_ALIAS=(); I_LINE=(); I_KEY=(); I_TARGET=(); NOTES=()
+convert_ssh_config_blocks() {
+    I_SEP=(); I_ALIAS=(); I_LINE=(); I_KEY=(); I_TARGET=(); NOTES=()
+    local -A byName=()
+    local b
+    for ((b = 0; b < ${#B_NAME[@]}; b++)); do [ -z "${byName[${B_NAME[$b]}]+x}" ] && byName[${B_NAME[$b]}]=$b; done
+    local hostName user key port jump pj alias
+    for ((b = 0; b < ${#B_NAME[@]}; b++)); do
+        hostName="$(opt_of $b hostname)"; [ -z "$hostName" ] && hostName="${B_NAME[$b]}"
+        user="$(opt_of $b user)"
+        if [ -z "$user" ]; then user="${USER:-$(id -un)}"; NOTES+=("${B_NAME[$b]}: no User, so $user is used"); fi
+        key="$(opt_of $b identityfile)"; key="${key//\\//}"; key="${key##*/}"
+        if [ -z "$key" ]; then key="-"; NOTES+=("${B_NAME[$b]}: no IdentityFile; set its key later in ssh-config-menu (m)"); fi
+        port="$(opt_of $b port)"; [ "$port" = 22 ] && port=""
+        jump=""; pj="$(opt_of $b proxyjump)"
+        if [ -n "$pj" ] && [ "$pj" != none ]; then
+            if [ -n "${byName[$pj]+x}" ]; then jump="${B_ALIAS[${byName[$pj]}]}"
+            else NOTES+=("${B_NAME[$b]}: ProxyJump $pj isn't one of the imported hosts, so it's left out"); fi
+        fi
+        alias="${B_ALIAS[$b]//#/}"
+        I_SEP+=("${B_SEP[$b]}"); I_ALIAS+=("$alias"); I_KEY+=("$key"); I_TARGET+=("$user@$hostName")
+        I_LINE+=("$(entry_line "$alias" "$hostName" "$user" "$key" "${B_FOLDER[$b]}" "$port" "$jump")")
+    done
+}
+
+# Which keys `scpm add` should preload. Starts ticked: the "# windows-ssh:
+# keys" list if the config has one, otherwise every key found in the .ssh
+# folder. Sets PRELOAD.
+select_import_keys() {   # counts are in KEYCOUNT
+    local -a keys=()
+    local k
+    for k in "$@"; do [ -n "$k" ] && [ "$k" != "-" ] && keys+=("$k"); done
+    PRELOAD=()
+    [ ${#keys[@]} -eq 0 ] && return
+    local -A ticked=()
+    for k in "${keys[@]}"; do
+        if [ ${#KEYS_COMMENT[@]} -gt 0 ]; then
+            ticked[$k]=0; local c; for c in "${KEYS_COMMENT[@]}"; do [ "$c" = "$k" ] && ticked[$k]=1; done
+        elif [ -f "$SSH_DIR/$k" ]; then ticked[$k]=1; else ticked[$k]=0; fi
+    done
+    local i box warn t
+    while true; do
+        echo; cyan "🔑 Keys used by the imported hosts. Which should 'scpm add' load into ssh-agent?"
+        for ((i = 0; i < ${#keys[@]}; i++)); do
+            k="${keys[$i]}"; box="[ ]"; [ "${ticked[$k]}" = 1 ] && box="[x]"
+            warn=""; [ -f "$SSH_DIR/$k" ] || warn="   ⚠️ not found in $SSH_DIR"
+            printf '   %s %2d  %-28s used by %s host(s)%s\n' "$box" $((i + 1)) "$k" "${KEYCOUNT[$k]:-0}" "$warn"
+        done
+        ask "   Type numbers to switch them on or off (e.g. 3, or 1 3), Enter to accept: "
+        [ -z "$ANSWER" ] && break
+        for t in ${ANSWER//,/ }; do
+            if [[ "$t" =~ ^[0-9]+$ ]] && ((10#$t >= 1 && 10#$t <= ${#keys[@]})); then
+                k="${keys[$((10#$t - 1))]}"
+                if [ "${ticked[$k]}" = 1 ]; then ticked[$k]=0; else ticked[$k]=1; fi
+            fi
+        done
+    done
+    for k in "${keys[@]}"; do [ "${ticked[$k]}" = 1 ] && PRELOAD+=("$k"); done
+}
+
+declare -A KEYCOUNT
+invoke_import() {   # [path]  (first run: path given, no question)
+    local path="${1:-}"
+    if [ -z "$path" ]; then
+        echo; cyan "📥 Import hosts from an OpenSSH config file"
+        dim "   Your own $SshConfigFile, or a config copied from another machine (e.g. Downloads/config)."
+        read_path_field "Config file" "$SshConfigFile" "e.g. Downloads/config"
+        path="$PATH_VALUE"
+        [ "$path" != "$SshConfigFile" ] && path="$(resolve_local_path "$path")"
+    fi
+    if [ ! -f "$path" ]; then set_status "❌ No file $path" red; return 1; fi
+    read_ssh_config_file "$path"
+    convert_ssh_config_blocks
+    if [ ${#I_LINE[@]} -eq 0 ]; then set_status "No Host entries to import from $path." yellow; return 1; fi
+
+    echo; say "   ${#I_LINE[@]} host(s) found in $path:"
+    local i s
+    for ((i = 0; i < ${#I_LINE[@]}; i++)); do
+        [ -n "${I_SEP[$i]}" ] && dim "     ${I_SEP[$i]}"
+        say "     ${I_LINE[$i]}"
+    done
+    for s in "${SKIPPED[@]}"; do dim "   Skipped: $s"; done
+    for s in "${NOTES[@]}"; do yellow "   Note: $s"; done
+
+    local mode=a have=0
+    for ((i = 0; i < ${#E_ALIAS[@]}; i++)); do [ "${E_SEP[$i]}" = 0 ] && have=$((have + 1)); done
+    if [ $have -gt 0 ]; then
+        echo; say "   You have $have host(s) in the menu."
+        while true; do
+            ask "   a = add these below yours (skipping ones already there), r = replace yours, b = back to the menu: "
+            mode="$(lower "$ANSWER")"
+            [ "$mode" = a ] || [ "$mode" = r ] && break
+            if [ "$mode" = b ] || [ -z "$mode" ]; then set_status "Import cancelled." dim; return 1; fi
+            red "    ❌ Type a, r or b."
+        done
+    fi
+    local -a toAdd=()
+    local dupes=0 j same
+    for ((i = 0; i < ${#I_LINE[@]}; i++)); do
+        same=0
+        if [ "$mode" = a ]; then
+            for ((j = 0; j < ${#E_ALIAS[@]}; j++)); do
+                [ "${E_SEP[$j]}" = 1 ] && continue
+                if [ "${E_ALIAS[$j]}" = "${I_ALIAS[$i]}" ] || [ "$(target_of $j)" = "${I_TARGET[$i]}" ]; then same=1; break; fi
+            done
+        fi
+        if [ $same = 1 ]; then dupes=$((dupes + 1)); else toAdd+=("$i"); fi
+    done
+
+    KEYCOUNT=()
+    local -a keyNames=("${KEYS_COMMENT[@]}")
+    local k seen
+    for i in "${toAdd[@]}"; do KEYCOUNT[${I_KEY[$i]}]=$((${KEYCOUNT[${I_KEY[$i]}]:-0} + 1)); keyNames+=("${I_KEY[$i]}"); done
+    local -a uniq=()
+    for k in "${keyNames[@]}"; do
+        seen=0; for s in "${uniq[@]}"; do [ "$s" = "$k" ] && seen=1; done
+        [ $seen = 0 ] && uniq+=("$k")
+    done
+    select_import_keys "${uniq[@]}"
+
+    local summary="${#toAdd[@]} to add"
+    [ $dupes -gt 0 ] && summary+=", $dupes already in the menu (skipped)"
+    [ "$mode" = r ] && summary+=", replacing your $have host(s)"
+    if ! confirm "Import ($summary)? (y/N)"; then set_status "Import cancelled." dim; return 1; fi
+
+    # Keep the .ssh line, key lines and comments; add new keys after the key
+    # list; drop host lines if replacing; then the imported entries.
+    local -a out=() final=() newKeys=()
+    local at=0 t isHost
+    for ((i = 0; i < ${#CFG_LINES[@]}; i++)); do
+        t="$(trim "${CFG_LINES[$i]}")"
+        isHost=0
+        [ -n "$t" ] && [[ "$t" != "#"* ]] && [[ "$t" =~ ^[^#]+(#[^#]+){3,6}$ ]] && isHost=1
+        [ "$mode" = r ] && [ $isHost = 1 ] && continue
+        out+=("${CFG_LINES[$i]}")
+        if { [[ "$t" =~ ^\.ssh[[:space:]]*= ]] && [ $at -eq 0 ]; } || is_key_line "${CFG_LINES[$i]}"; then at=${#out[@]}; fi
+    done
+    for k in "${PRELOAD[@]}"; do
+        seen=0; for s in "${KEYS[@]}"; do [ "$s" = "$k" ] && seen=1; done
+        [ $seen = 0 ] && newKeys+=("$k")
+    done
+    for ((i = 0; i < ${#out[@]}; i++)); do
+        [ $i -eq $at ] && final+=("${newKeys[@]}")
+        final+=("${out[$i]}")
+    done
+    [ $at -ge ${#out[@]} ] && final+=("${newKeys[@]}")
+    for i in "${toAdd[@]}"; do
+        [ -n "${I_SEP[$i]}" ] && final+=("${I_SEP[$i]}#-#-#-")
+        final+=("${I_LINE[$i]}")
+    done
+    write_config "${final[@]}"
+    local extra=""
+    [ ${#newKeys[@]} -gt 0 ] && extra="; added ${#newKeys[@]} key(s) to the key list"
+    set_status "✅ Imported ${#toAdd[@]} host(s) from $path$extra. REVERT undoes it." green
+    return 0
+}
+
+# --- First run: no ~/ssh-config-menu yet ---
+# The .ssh line is written the Windows way, which scpm reads as ~/.ssh, so
+# the file can be copied to a Windows PC as it is.
+NewFileHeader='.ssh = "$env:USERPROFILE\.ssh\"'
+first_run() {
+    echo; cyan "📡 scpm v$Version: no $ConfigFile yet"
+    say "   scpm keeps your hosts in ~/ssh-config-menu, the same file windows-ssh uses on Windows,"
+    say "   so you can copy it between machines. (Copy it from your PC to here now if you have one.)"
+    local n=0
+    [ -f "$SshConfigFile" ] && n="$(grep -c -i -E '^[[:space:]]*host[[:space:]=]' "$SshConfigFile" 2>/dev/null)"
+    echo
+    if [ "$n" -gt 0 ]; then say "   i = create it from $SshConfigFile ($n Host line(s))"; fi
+    say "   e = create it empty (add hosts with m, which opens it in your editor)"
+    say "   x = exit"
+    while true; do
+        echo; ask "Choice: "
+        case "$(lower "$ANSWER")" in
+            i) if [ "$n" -gt 0 ]; then
+                   CFG_LINES=("$NewFileHeader"); CFG_BOM=0; CFG_CRLF=0; SSH_DIR="$HOME/.ssh"; KEYS=(); HOST_TEXT=(); HOST_LINE=(); build_entries
+                   if invoke_import "$SshConfigFile"; then return 0; fi
+                   show_status; [ -f "$ConfigFile" ] && return 0
+               fi ;;
+            e) CFG_BOM=0; CFG_CRLF=0
+               write_lines "$ConfigFile" 0 0 "$NewFileHeader" && { set_status "✅ Created $ConfigFile. m opens it in your editor to add hosts." green; return 0; } ;;
+            x) exit 0 ;;
+        esac
+    done
+}
+
+# --- m: edit ssh-config-menu in your editor, keeping a backup if it changes ---
+edit_config_file() {
+    local editor="${VISUAL:-${EDITOR:-}}"
+    if [ -z "$editor" ]; then
+        local e; for e in nano vim vi; do command -v $e >/dev/null 2>&1 && { editor=$e; break; }; done
+    fi
+    [ -z "$editor" ] && { set_status "❌ No editor found: set EDITOR (e.g. export EDITOR=nano)." red; return; }
+    local before="$ConfigFile.scpm-before"
+    cp -p "$ConfigFile" "$before"
+    $editor "$ConfigFile"
+    if cmp -s "$before" "$ConfigFile"; then
+        rm -f "$before"; set_status "No change to $ConfigFile." dim; return
+    fi
+    local i
+    for ((i = BackupCount - 1; i >= 1; i--)); do [ -e "$ConfigFile.bak.$i" ] && mv -f "$ConfigFile.bak.$i" "$ConfigFile.bak.$((i + 1))"; done
+    mv -f "$before" "$ConfigFile.bak.1"
+    read_config; build_entries
+    update_export_if_present
+    [ -z "$StatusText" ] && set_status "✅ Saved $ConfigFile (REVERT undoes it)." green
+}
+
+# --- update: replace this script with the latest from GitHub ---
+version_number() { local a="${1%%.*}" b="${1#*.}"; printf '%d' $((10#${a:-0} * 1000 + 10#${b:-0})); }
+invoke_update() {
+    local self="${BASH_SOURCE[0]}"
+    [ -L "$self" ] && self="$(readlink "$self")"
+    local tmp="${TMPDIR:-/tmp}/scpm-update.$$" url
+    url="$RawUrl?nocache=$(date +%s)"
+    echo; say "🔎 Checking for a newer scpm..."
+    if command -v curl >/dev/null 2>&1; then curl -fsSL "$url" -o "$tmp"
+    elif command -v wget >/dev/null 2>&1; then wget -q -O "$tmp" "$url"
+    else set_status "❌ Needs curl or wget to download the update." red; return 1; fi
+    if [ $? -ne 0 ] || ! head -n 5 "$tmp" | grep -q '^# scpm'; then rm -f "$tmp"; set_status "⚠️ Couldn't download $RawUrl." yellow; return 1; fi
+    local new
+    new="$(grep -m1 '^Version="' "$tmp" | sed 's/^Version="\(.*\)".*/\1/')"
+    if [ -z "$new" ] || [ "$(version_number "$new")" -le "$(version_number "$Version")" ]; then
+        rm -f "$tmp"; set_status "✅ You have the latest scpm (v$Version)." green; return 1
+    fi
+    echo; green "🆕 scpm v$new is available (you have v$Version)."
+    if ! confirm "Update $self now? (y/N)"; then rm -f "$tmp"; set_status "Update skipped." dim; return 1; fi
+    if ! cp -p "$self" "$self.previous" 2>/dev/null || ! cat "$tmp" > "$self"; then
+        rm -f "$tmp"; set_status "❌ Couldn't write $self." red; return 1
+    fi
+    chmod +x "$self"; rm -f "$tmp"
+    green "✅ Updated to v$new (the old version is $self.previous). Run scpm again to use it."
+    return 0
+}
+
+# --- Main menu ---
+show_menu() {
+    clear_screen
+    read_config; build_entries
+    echo; cyan "📡 scpm v$Version — scp and keys for $ConfigFile"
+    [ -n "$SSH_DIR_NOTE" ] && yellow "⚠️ $SSH_DIR_NOTE"
+    if [ ${#E_ALIAS[@]} -eq 0 ]; then
+        yellow "⚠️ No host entries in $ConfigFile"
+        yellow "   Expected lines like: Alias#Host#Username#Keyname[#Folder]  (m edits the file, import adds from ~/.ssh/config)"
+    fi
+    local -a lines=()
+    local i line width=0 via
+    for ((i = 0; i < ${#E_ALIAS[@]}; i++)); do
+        line="[$i] ${E_USER[$i]}@${E_HOST[$i]}"
+        [ -n "${E_FOLDER[$i]}" ] && line+=":${E_FOLDER[$i]}"
+        line+=" (${E_ALIAS[$i]}) [key: ${E_KEY[$i]}]"
+        via=""
+        [ -n "${E_PORT[$i]}" ] && via="port ${E_PORT[$i]}"
+        [ -n "${E_JUMP[$i]}" ] && via+="${via:+, }via ${E_JUMP[$i]}"
+        [ -n "$via" ] && line+=" [$via]"
+        [ -n "${E_PROBLEM[$i]}" ] && line+="  ⚠️ ${E_PROBLEM[$i]}: fix with m"
+        lines+=("$line")
+        [ "${E_SEP[$i]}" = 0 ] && [ ${#line} -gt $width ] && width=${#line}
+    done
+    [ $width -lt 40 ] && width=40
+    local label sep pad
+    for ((i = 0; i < ${#E_ALIAS[@]}; i++)); do
+        if [ "${E_SEP[$i]}" = 1 ]; then
+            label="$(trim "${E_ALIAS[$i]}")"; sep="[$i] "
+            [[ "$label" == *[!-]* ]] && sep+="$label "
+            pad=$((width - ${#sep}))
+            [ $pad -gt 0 ] && sep+="$(printf '%*s' $pad '' | tr ' ' '-')"
+            dim "$sep"
+        else
+            say "${lines[$i]}"
+        fi
+    done
+    echo
+    dim "After a number:  c copy from host   p push to host   i install a key on this host   kc check this host"
+    dim "On its own:      ka add key   kl keys   kc check servers   add load keys into ssh-agent"
+    dim "                 m edit ssh-config-menu   REVERT undo last change   export   import   update   x exit"
+    show_status
+}
+
+main_menu() {
+    while true; do
+        show_menu
+        echo; ask "Enter your choice: "
+        local c="$ANSWER"
+        case "$c" in
+            x|X) echo; say "👋 Exiting."; return ;;
+            ka) new_key_pair ;;
+            kl) show_key_manager ;;
+            kc) show_server_check ;;
+            add) add_keys; pause ;;
+            m|M) edit_config_file ;;
+            REVERT|revert) restore_config ;;
+            export) invoke_export ;;
+            import) invoke_import ;;
+            update) invoke_update && exit 0 ;;
+            "") ;;
+            *)
+                if [[ "$c" =~ ^([0-9]+)(kc|[cpi])$ ]]; then
+                    local n=$((10#${BASH_REMATCH[1]})) op="${BASH_REMATCH[2]}"
+                    if [ $n -ge ${#E_ALIAS[@]} ]; then set_status "❌ No entry [$n]." red; continue; fi
+                    if [ "${E_SEP[$n]}" = 1 ]; then set_status "[$n] is a separator line, not a host." dim; continue; fi
+                    if [ -n "${E_PROBLEM[$n]}" ]; then set_status "❌ [$n]: ${E_PROBLEM[$n]}. Fix it in ssh-config-menu (m)." red; continue; fi
+                    case "$op" in
+                        c) copy_from_host $n ;; p) push_to_host $n ;; i) install_chosen_key_on_host $n ;; kc) show_one_server_check $n ;;
+                    esac
+                elif [[ "$c" =~ ^[0-9]+$ ]] && ((10#$c < ${#E_ALIAS[@]})); then
+                    local n=$((10#$c))
+                    if [ "${E_SEP[$n]}" = 1 ]; then set_status "[$n] is a separator line, not a host." dim; continue; fi
+                    local how
+                    if export_present; then build_name_map; how="ssh ${EXPORT_NAME[$n]}"
+                    else extra_args "$n"; how="ssh $(quote_args -i "$(key_path "$n")" "${EXTRA_ARGS[@]}" "$(target_of "$n")")"; fi
+                    set_status "scpm doesn't connect: use sshm, or: $how"$'\n'"Type ${n}c to copy from it, ${n}p to push to it." dim
+                else
+                    set_status "❌ Invalid choice. Try e.g. 0c, 0p, 0i, kl, ka or x." red
+                fi ;;
+        esac
+    done
+}
+
+usage() {
+    cat <<EOF
+scpm v$Version — scp and SSH key menu using ~/ssh-config-menu (shared with windows-ssh)
+
+  scpm            the menu
+  scpm keys       the key window
+  scpm add        load the key list into ssh-agent
+  scpm export     write the hosts to ~/.ssh/config (the marked section) without asking
+  scpm update     update scpm from GitHub
+  scpm version    show the version
+
+README: https://github.com/markcross/windows-ssh#scpm-for-linux-and-macos
+EOF
+}
+
+# --- Start ---
+# (Skipped when the file is sourced, which the tests do to call its functions.)
+scpm_main() {
+    case "${1:-}" in
+        -h|--help|help) usage; exit 0 ;;
+        -v|--version|version) say "scpm v$Version"; exit 0 ;;
+        update) invoke_update; show_status; exit 0 ;;
+    esac
+    for tool in ssh scp ssh-keygen ssh-add; do
+        command -v $tool >/dev/null 2>&1 || { echo "❌ $tool isn't installed (it comes with OpenSSH)." >&2; exit 1; }
+    done
+    if [ ! -f "$ConfigFile" ]; then
+        case "${1:-}" in
+            add|export|keys) echo "❌ No $ConfigFile yet: run scpm on its own first." >&2; exit 1 ;;
+        esac
+        first_run
+    fi
+    read_config; build_entries
+    case "${1:-}" in
+        "") main_menu ;;
+        keys) show_key_manager ;;
+        add) add_keys ;;
+        export)
+            if write_export_section; then
+                say "✅ Exported $SECTION_COUNT host(s) to $SshConfigFile (backup: config.bak.1)."
+                dupes_note
+            else
+                echo "❌ Export failed: $EXPORT_ERROR" >&2; exit 1
+            fi ;;
+        *) usage; exit 1 ;;
+    esac
+}
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then scpm_main "$@"; fi
